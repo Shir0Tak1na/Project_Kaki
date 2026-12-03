@@ -2877,7 +2877,7 @@ console.log('\n场景 12：地形笔刷（按下—拖动—抬手、撤销/重�
   flushFrames()
   check(
     '绘制模式下侧栏「选择方式」整组置灰（不隐藏：常驻面板里藏起来会像"功能没了"）',
-    inPanel(panel, 'fc-panel-selection-mode-button').length === 2 &&
+    inPanel(panel, 'fc-panel-selection-mode-button').length === 3 &&
       inPanel(panel, 'fc-panel-selection-mode-button').every((button) => button.disabled === true) &&
       inPanel(panel, 'fc-panel-selection-filter').every((button) => button.disabled === true),
     inPanel(panel, 'fc-panel-selection-mode-button').map((button) => `${button.textContent}:${button.disabled}`).join('|'),
@@ -14746,6 +14746,147 @@ console.log('\n场景 61：TerrainCell.f（旋转 / 镜像）真的改变绘制'
   document_.terrain['0_0'] = { t: 'forest', f: 0 }
   const back = await drawOneFrame()
   check('f=0：回到完全不调 rotate / scale', back.rotate === 0 && back.scale === 0, JSON.stringify(back))
+
+  plugin.onunload()
+}
+
+// ---------------------------------------------- 场景 62：撤销历史面板
+/**
+ * T5-a：`open-history-panel` 列出全部步骤，点某一条撤 / 重做到那一步。
+ *
+ * 验收（逐条可判伪）：
+ * 1. 做 5 步 ⇒ 面板拿到 5 条（label + 步骤号 + 上限 100）；
+ * 2. 点第 2 条 ⇒ 文档回到第 2 步状态、游标 = 2；
+ * 3. 再做一步新操作 ⇒ 第 3 步之后的历史被砍掉（与 redo 栈清空一致）。
+ *
+ * 破坏性验证：把 `History.jumpTo` 里的 undo 循环条件写反 ⇒ 第 2 条变红。
+ */
+console.log('\n场景 62：撤销历史面板 —— 列出步骤、点某步跳转、新操作砍后面')
+{
+  const canvas = makeCanvas()
+  const app = makeApp(canvas)
+  const plugin = await loadPlugin(app)
+  const store = plugin.getStore()
+  const layers = plugin.getLayerManager()
+  const canvasPath = 'Maps/World.canvas'
+  const tick = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms))
+  await store.createMap({ name: 'World', folder: 'Maps', canvasPath })
+  runCommand(plugin, 'toggle-map-layer')
+  await tick(60)
+
+  const editor = layers.getActiveEditor()
+  const document_ = layers.getDocument(canvasPath)
+  document_.terrain['0_0'] = { t: 'forest', temp: 0 }
+  document_.terrain['1_0'] = { t: 'forest', temp: 0 }
+  editor.setCellSelection(['0_0', '1_0'])
+
+  for (let index = 1; index <= 5; index += 1) {
+    editor.setSelectionCellsField('temp', index * 10)
+  }
+
+  const captured = []
+  const defaultFactory = plugin.historyPanelFactory
+  plugin.setHistoryPanelFactory((_app, options) => {
+    captured.push(options)
+    return { open() {} }
+  })
+  runCommand(plugin, 'open-history-panel')
+  const options = captured[captured.length - 1]
+  check('历史面板命令打开了面板，并拿到全部 5 条（步骤号 1..5）', options !== undefined && options.getState().total === 5 && options.getState().entries.map((entry) => entry.step).join(',') === '1,2,3,4,5', JSON.stringify(options?.getState()))
+  check('面板顶部信息来自 History 的唯一来源（上限 100、当前在第 5 步）', options.getState().limit === 100 && options.getState().cursor === 5)
+
+  options.onJump(2)
+  check(
+    '点第 2 条 ⇒ 文档回到第 2 步状态、游标 = 2（画布与侧栏读同一份状态）',
+    document_.terrain['0_0']?.temp === 20 && editor.getStatus().undo === 2 && editor.historyView().cursor === 2,
+    `temp=${document_.terrain['0_0']?.temp} / undo=${editor.getStatus().undo}`,
+  )
+  check('跳转后列表的"已生效"标记跟着变（前 2 条 applied）', options.getState().entries.map((entry) => entry.applied).join(',') === 'true,true,false,false,false')
+
+  editor.setSelectionCellsField('temp', 99)
+  check(
+    '跳转后再做一步新操作 ⇒ 第 3 步之后的历史被砍掉（与 redo 栈清空一致）',
+    editor.historyView().total === 3 && editor.historyView().cursor === 3 && document_.terrain['0_0']?.temp === 99,
+    `total=${editor.historyView().total} / cursor=${editor.historyView().cursor}`,
+  )
+
+  plugin.setHistoryPanelFactory(defaultFactory)
+  plugin.onunload()
+}
+
+// ---------------------------------------------- 场景 63：多边形框选
+/**
+ * T5-b：`SelectionMode` 增加 `polygon`，复用区域绘制那套顶点采集思路 +
+ * 已有的 `hitTestPolygon` 判定"格心在多边形内"。
+ *
+ * 验收（逐条可判伪）：
+ * 1. 画一个覆盖 0_0 / 1_0、不覆盖 2_0 的多边形 ⇒ 只选中前两格；
+ * 2. Shift（`add`）把新一片并进来；Alt（`remove`）把其中一格移出去；
+ * 3. 取消（Esc 对应的编辑器入口）不会改已有选择；
+ * 4. 命令 `selection-mode-polygon` 与侧栏同一个入口（状态真的变成 polygon）。
+ *
+ * 破坏性验证：把 `cellsInPolygon` 的 `hitTestPolygon` 判定取反 ⇒ 第 1 条变红。
+ */
+console.log('\n场景 63：多边形框选 —— 格心在内才算，支持加选 / 取消')
+{
+  const canvas = makeCanvas()
+  const app = makeApp(canvas)
+  const plugin = await loadPlugin(app)
+  const store = plugin.getStore()
+  const layers = plugin.getLayerManager()
+  const canvasPath = 'Maps/World.canvas'
+  const tick = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms))
+  await store.createMap({ name: 'World', folder: 'Maps', canvasPath })
+  runCommand(plugin, 'toggle-map-layer')
+  await tick(60)
+
+  const editor = layers.getActiveEditor()
+  const document_ = layers.getDocument(canvasPath)
+  const grid = document_.grid
+  for (const key of ['0_0', '1_0', '2_0', '0_1', '1_1']) document_.terrain[key] = { t: 'forest' }
+
+  runCommand(plugin, 'selection-mode-polygon')
+  check('命令 selection-mode-polygon 真的切到多边形（与侧栏同一入口）', editor.getStatus().selectionMode === 'polygon')
+
+  // 以格心为基准围一个"盖住 0_0 / 1_0、不盖住 2_0"的框
+  const c00 = axialToWorld(grid, 0, 0)
+  const c10 = axialToWorld(grid, 1, 0)
+  const c20 = axialToWorld(grid, 2, 0)
+  const rect = [
+    { x: c00.x - 12, y: c00.y - 12 },
+    { x: c10.x + 12, y: c10.y - 12 },
+    { x: c10.x + 12, y: c10.y + 12 },
+    { x: c00.x - 12, y: c00.y + 12 },
+  ]
+  for (const point of rect) editor.addPolygonSelectionPoint(point, 'replace')
+  editor.finishPolygonSelection()
+  check(
+    '多边形框选：只选中格心在内的格（0_0 / 1_0），2_0 在外',
+    editor.getCellSelection().join(',') === '0_0,1_0',
+    editor.getCellSelection().join(','),
+  )
+  check('2_0 的格心确实在框外（防止断言空转）', c20.x > c10.x + 12, `c10.x=${c10.x} c20.x=${c20.x}`)
+
+  // Shift 加选：把 2_0 也并进来
+  const c20rect = [
+    { x: c20.x - 12, y: c20.y - 12 },
+    { x: c20.x + 12, y: c20.y - 12 },
+    { x: c20.x + 12, y: c20.y + 12 },
+    { x: c20.x - 12, y: c20.y + 12 },
+  ]
+  for (const point of c20rect) editor.addPolygonSelectionPoint(point, 'add')
+  editor.finishPolygonSelection()
+  check('Shift 加选：多边形并入而不是替换（0_0 / 1_0 / 2_0）', editor.getCellSelection().join(',') === '0_0,1_0,2_0', editor.getCellSelection().join(','))
+
+  // Alt 取消：从选择里移出 2_0
+  for (const point of c20rect) editor.addPolygonSelectionPoint(point, 'remove')
+  editor.finishPolygonSelection()
+  check('Alt 取消：多边形命中的格被移出选择', editor.getCellSelection().join(',') === '0_0,1_0', editor.getCellSelection().join(','))
+
+  // 取消了再结束：不该改变已有选择
+  editor.addPolygonSelectionPoint({ x: 0, y: 0 }, 'replace')
+  const cancelled = editor.cancelPolygonSelection()
+  check('取消进行中的多边形：不改已有选择、清掉预览', cancelled && editor.isPolygonSelecting() === false && editor.getCellSelection().join(',') === '0_0,1_0')
 
   plugin.onunload()
 }

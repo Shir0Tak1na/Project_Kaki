@@ -24,8 +24,8 @@
 - 默认测试库：`E:\ObsidianPulgins\test-vault`（插件目录为 `plugins\project-kaki`）
 - 正式库：`D:\TOS\万千旅路｜Thousands of Sands`，未经用户明确要求不要部署。
 - 代码仓库：`https://github.com/Shir0Tak1na/Project_Kaki`（Apache-2.0，`origin` / `main`）
-- 单元测试：799 个通过
-- 冒烟测试：61 个场景、1754 条断言全部通过
+- 单元测试：805 个通过
+- 冒烟测试：63 个场景、1765 条断言全部通过
 - 类型检查必须为 0 错（`node node_modules/typescript/bin/tsc --noEmit`）
 - `git`：工作区**干净**；**已发版到 `1.4.3`**（tag `1.4.3`，Release 由 tag 推送触发）。
   这一版装了图层混合模式 / 群系新增删除 / Base 分批 / 群系改 ID / 导出保真。
@@ -52,7 +52,14 @@
 
 ## 最近几轮（倒序：最新在最上）
 
-- **最新一轮（T4：`TerrainCell.f` 真正影响绘制，2026-12-03）**：新建纯函数
+- **最新一轮（T5：撤销历史面板 + 多边形选择，2026-12-03）**：`History` 增加只读 `entries()` / `cursor()` /
+  `getLimit()` / `jumpTo()`（内部连续 undo/redo，**不改既有撤销语义**）；新 `src/ui/historyPanel.ts`
+  面板（照 `ReportModal`），命令 `open-history-panel`。`SelectionMode` 增加 `'polygon'`，
+  几何纯函数 `cellsInPolygon`（格心 + 只收已有格，复用 `hitTestPolygon`）；`MapInteraction` 走
+  "逐点单击 / 同点双击结束 / Esc 取消"，预览复用 `drawDraft`；标签仍只有 `strings.ts` 一处。
+  单测 805（history 4 + 多边形 2）· 冒烟 63 场景 / 1765 断言（场景 62 / 63）·
+  破坏性验证两处（jumpTo 恒 0 ⇒ 3 红；hitTest 取反 ⇒ 4 红）。流水 `DEVLOG.md` §二十九。**尚未发版**。
+- **上一轮（T4：`TerrainCell.f` 真正影响绘制，2026-12-03）**：新建纯函数
   `src/render/cellTransform.ts`（`flagsToRotation / flagsToMirror / flagsToVariant / variantOffsetFor /
   flagsToTransform / isIdentityTransform`；位语义 1=旋转、2=镜像、4 起=变体**原样不动**）。
   `spriteAtlas.drawTerrainCell` 增加可选 `CellTransform`：恒等时走**与旧版逐字节相同**的直贴路径；

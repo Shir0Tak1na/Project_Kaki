@@ -549,6 +549,64 @@ export class History {
   peekLabel(): string | null {
     return this.undoEntries[this.undoEntries.length - 1]?.label ?? null
   }
+
+  /* ------------------------------------------------- 只读查询（历史面板用） */
+
+  /** 历史上限（面板顶部要写"上限 100"，这个数字只该有一个来源） */
+  getLimit(): number {
+    return this.limit
+  }
+
+  /**
+   * 全部历史（**按时间正序**，含已撤销、可重做的条目）。
+   *
+   * `step` 是 1 起的步骤号；`applied` 表示"这一步当前是否已生效"（即在下标游标之前）。
+   * 只返回标签与位置，**不暴露 ops** —— 面板只读，不该碰撤销的内部数据。
+   */
+  entries(): HistoryEntryView[] {
+    const cursor = this.undoEntries.length
+    const chronological = [...this.undoEntries, ...[...this.redoEntries].reverse()]
+    return chronological.map((entry, index) => ({
+      step: index + 1,
+      label: entry.label,
+      applied: index < cursor,
+    }))
+  }
+
+  /** 游标 = 已经生效的步数（0 ⇒ 全部撤销，`entries().length` ⇒ 全部生效） */
+  cursor(): number {
+    return this.undoEntries.length
+  }
+
+  /**
+   * 跳到"第 `step` 步完成之后"的状态（撤销 / 重做到那一步）。
+   *
+   * **不改既有撤销语义**：内部就是连续调用 `undo` / `redo`，与用户一次次按撤销完全等价；
+   * 不会合并历史、不会清除 redo 栈（重做栈只在 `push` 时失效，这是既有口径）。
+   *
+   * @returns 实际移动了几步（0 = 已在目标位置，或文档异常导致提前停下）
+   */
+  jumpTo(step: number, document: MapDocument): number {
+    const total = this.undoEntries.length + this.redoEntries.length
+    const target = Math.min(total, Math.max(0, Math.floor(step)))
+    let moved = 0
+    while (this.undoEntries.length > target) {
+      if (this.undo(document) === null) break
+      moved += 1
+    }
+    while (this.undoEntries.length < target) {
+      if (this.redo(document) === null) break
+      moved += 1
+    }
+    return moved
+  }
+}
+
+/** 历史面板读到的单条（只读视图，不含 ops） */
+export interface HistoryEntryView {
+  step: number
+  label: string
+  applied: boolean
 }
 
 /**

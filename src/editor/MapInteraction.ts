@@ -146,6 +146,14 @@ export class MapInteraction {
   private lastClickAt: number | null = null
   private lastClickClient: { x: number; y: number } | null = null
   /**
+   * 多边形选择的"上一次顶点点击"（独立于双击形状）。
+   *
+   * 不复用 `lastClickAt`：那条是"双击形状改名"的基准，两个手势的语义完全不同 ——
+   * 共用会让"点完多边形顶点马上双击一个形状"被误判成继续多边形。
+   */
+  private polygonLastClickAt: number | null = null
+  private polygonLastClickClient: { x: number; y: number } | null = null
+  /**
    * 选择模式下的左键手势（按下 → 抬起）。
    *
    * 与绘制手势一样用 `setPointerCapture` 把整条手势握在手里：拖动中才能稳定收到 `pointermove`
@@ -254,7 +262,8 @@ export class MapInteraction {
           now - this.lastClickAt <= DOUBLE_CLICK_MS &&
           this.lastClickClient !== null &&
           Math.hypot(event.clientX - this.lastClickClient.x, event.clientY - this.lastClickClient.y) <= DOUBLE_CLICK_SLOP_PX
-        if (isDoubleClick) {
+        // 多边形的第二次点击不是"双击形状改名"，而是"结束这次多边形"
+        if (isDoubleClick && editor.selectionMode !== 'polygon') {
           const scale = readScale(this.options.handle.canvas).scale ?? 1
           const hit = editor.hitTestShape(world, SHAPE_HIT_TOLERANCE_PX / scale)
           if (!hit) return
@@ -278,7 +287,8 @@ export class MapInteraction {
         this.selectStartClient = { x: event.clientX, y: event.clientY }
         this.selectOperation = event.altKey ? 'remove' : event.shiftKey ? 'add' : 'replace'
         this.selectDragged = false
-        editor.beginCellDrag(world, this.selectOperation)
+        // 多边形是"多次点击"的离散手势：按下不开始拖动，点完由抬手逐个记顶点
+        if (editor.selectionMode !== 'polygon') editor.beginCellDrag(world, this.selectOperation)
         try {
           host.setPointerCapture(event.pointerId)
         } catch {
@@ -360,6 +370,14 @@ export class MapInteraction {
         }
         const start = this.selectStartClient
         if (start === null) return
+        // 多边形：移动只更新橡皮筋预览，不产生拖动语义
+        if (editor.selectionMode === 'polygon') {
+          const world = this.worldFromEvent(event)
+          if (!world) return
+          event.preventDefault()
+          editor.updatePolygonSelectionCursor(world)
+          return
+        }
         if (!this.selectDragged) {
           if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < DRAG_SLOP_PX) return
           this.selectDragged = true
@@ -452,6 +470,28 @@ export class MapInteraction {
             // 到这里才算"一次完整的点击"：双击判定的时间基准就在这里更新
             this.lastClickAt = Date.now()
             this.lastClickClient = { x: event.clientX, y: event.clientY }
+
+            // 多边形选择：第一次点击加顶点；同一位置的第二次快速点击 = 结束
+            if (editor.selectionMode === 'polygon') {
+              const now = Date.now()
+              const isPolygonDouble =
+                this.polygonLastClickAt !== null &&
+                now - this.polygonLastClickAt <= DOUBLE_CLICK_MS &&
+                this.polygonLastClickClient !== null &&
+                Math.hypot(event.clientX - this.polygonLastClickClient.x, event.clientY - this.polygonLastClickClient.y) <=
+                  DOUBLE_CLICK_SLOP_PX
+              if (isPolygonDouble) {
+                editor.finishPolygonSelection()
+                this.polygonLastClickAt = null
+                this.polygonLastClickClient = null
+              } else {
+                editor.addPolygonSelectionPoint(world, this.selectOperation)
+                this.polygonLastClickAt = now
+                this.polygonLastClickClient = { x: event.clientX, y: event.clientY }
+              }
+              return
+            }
+
             if (this.selectOperation === 'replace') {
               /**
                * 单击 = 选中"这一点下面的对象"（命中顺序见 `selection.ts`），
@@ -622,6 +662,12 @@ export class MapInteraction {
     })
 
     register([], 'Escape', () => {
+      // 进行中的多边形先取消：Esc 的语义是"退出当前这一步"，
+      // 已经点了几个顶点的半成品比"清空已有选择"更该先被收掉
+      if (editor.isPolygonSelecting()) {
+        editor.cancelPolygonSelection()
+        return false
+      }
       // 选中优先：按 Esc 的第一意图通常是"取消选中"。
       // 有草稿时先清选中、再按一次才取消草稿 —— 顺序写死在这里，避免"有时取消草稿、有时清选中"
       // 「选中」= 对象选中 + 格选择（§C.1：Esc 先清空选择；选择已空时再退出工具）

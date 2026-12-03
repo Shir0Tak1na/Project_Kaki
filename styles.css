@@ -207,6 +207,61 @@
   white-space: nowrap;
 }
 
+/* ---- 撤销历史面板 ---- */
+.fc-history-panel {
+  min-width: min(520px, 92vw);
+}
+.fc-history-meta {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+.fc-history-list {
+  max-height: 46vh;
+  overflow-y: auto;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+}
+.fc-history-row {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.fc-history-row:hover {
+  background: var(--background-modifier-hover);
+}
+.fc-history-row.is-applied .fc-history-step {
+  color: var(--text-accent);
+  font-weight: 600;
+}
+.fc-history-step {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.fc-history-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fc-history-empty,
+.fc-history-hint {
+  color: var(--text-muted);
+  font-size: 12px;
+  padding: 8px 10px;
+}
+.fc-history-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
 /* ---- 调试浮层（右下角，F3 式只读小面板；命令 toggle-debug-overlay）---- */
 .fc-debug-overlay {
   position: absolute;

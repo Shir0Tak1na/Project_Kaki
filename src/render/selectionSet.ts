@@ -10,8 +10,9 @@
  * 于是这里的函数既不产生 op，也不碰 history。
  */
 
-import { cellKey, parseCellKey, rotateAxial60, type GridSpec, type Point } from '../core/hex.ts'
+import { axialToWorld, cellKey, parseCellKey, rotateAxial60, type GridSpec, type Point } from '../core/hex.ts'
 import { AXIAL_NEIGHBORS } from '../core/hexEdges.ts'
+import { hitTestPolygon } from './shapeGeometry.ts'
 import { KNOWN_CELL_KEYS, type MapDocument, type TerrainCell } from '../data/mapDocument.ts'
 import { matchesGroup, type RuleGroup, type SelectionRuleContext } from './selectionRules.ts'
 import { iterateCells, visibleCellBounds } from './hexGrid.ts'
@@ -99,6 +100,29 @@ export function cellsInRect(document: MapDocument, grid: GridSpec, a: Point, b: 
     const key = cellKey(cell.q, cell.r)
     if (document.terrain[key] === undefined) continue
     keys.push(key)
+  }
+  return normalizeSelection(keys)
+}
+
+/**
+ * 多边形框选：**格心落在多边形内**、且地图里已有的格。
+ *
+ * 与矩形框选同一条口径（`cellsInRect` 的注释里写死过）：
+ * 判据是格心、只收已有数据的格 —— 所以"看起来框到了"与"实际选中"永远一致。
+ * 判定复用区域点选的 `hitTestPolygon`（同一条射线法），不另写一版几何。
+ */
+export function cellsInPolygon(
+  document: MapDocument,
+  grid: GridSpec,
+  polygon: readonly Point[],
+): CellSelection {
+  if (polygon.length < 3) return []
+  const keys: string[] = []
+  for (const key of Object.keys(document.terrain)) {
+    const axial = parseCellKey(key)
+    if (axial === null) continue
+    const center = axialToWorld(grid, axial.q, axial.r)
+    if (hitTestPolygon(center, polygon)) keys.push(key)
   }
   return normalizeSelection(keys)
 }

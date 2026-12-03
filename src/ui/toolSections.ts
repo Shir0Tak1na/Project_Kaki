@@ -643,6 +643,11 @@ export function renderSelectionModeSection(parent: HTMLElement, host: ToolContro
       label: selectionModeLabel('brush'),
       hint: '按住左键划过去：笔迹扫过的格被选中（范围跟"笔刷大小"同一个半径）',
     },
+    {
+      mode: 'polygon',
+      label: selectionModeLabel('polygon'),
+      hint: '逐点单击围出多边形，双击结束（Esc 取消）：格心在内的格被选中',
+    },
   ]
   for (const item of modes) {
     const element = button(row, 'fc-panel-selection-mode-button', item.label, item.hint)

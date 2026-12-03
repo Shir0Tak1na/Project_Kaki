@@ -22,6 +22,7 @@ import {
   applyRuleToSelection,
   AXIAL_DIRECTIONS,
   buildStampClipboard,
+  cellsInPolygon,
   compareCellKeys,
   describeCellDetails,
   expandSelectionByRings,
@@ -259,6 +260,42 @@ test('单格详情：没有的字段写"未填"（不猜 0），读数与图例�
   assert.equal(new Map(km.map((row) => [row.label, row.value])).get('深度 / 海拔'), '5 km')
   // 没有温度 → 未填
   assert.equal(new Map(km.map((row) => [row.label, row.value])).get('温度'), SELECTION_TEXT.unfilled)
+})
+
+/* -------------------------------------------------------------- 多边形框选 */
+
+test('多边形框选：只收格心在内的已有格；顶点不足 3 个返回空', () => {
+  const document_ = makeDocument()
+  // pointy/size=40：0_0 的格心约在原点，1_0 在 x≈69，2_0 在 x≈139
+  const polygon = [
+    { x: -10, y: -10 },
+    { x: 100, y: -10 },
+    { x: 100, y: 10 },
+    { x: -10, y: 10 },
+  ]
+  const inside = cellsInPolygon(document_, document_.grid, polygon)
+  assert.deepEqual(inside, ['0_0', '1_0'], '格子 2_0 的格心在框外')
+
+  assert.deepEqual(
+    cellsInPolygon(document_, document_.grid, [
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+    ]),
+    [],
+    '两点不成面',
+  )
+})
+
+test('多边形框选：凹多边形的凹陷处不算（复用 hitTestPolygon 射线法）', () => {
+  const document_ = makeDocument()
+  // 一个盖住 0_0 但刻意避开 1_0 的窄条（1_0 的格心在 x≈69）
+  const strip = [
+    { x: -20, y: -10 },
+    { x: 30, y: -10 },
+    { x: 30, y: 10 },
+    { x: -20, y: 10 },
+  ]
+  assert.deepEqual(cellsInPolygon(document_, document_.grid, strip), ['0_0'])
 })
 
 /* -------------------------------------------------------------- 选区几何：扩展 / 收缩 / 方向推 */

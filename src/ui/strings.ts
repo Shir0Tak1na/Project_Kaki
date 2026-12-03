@@ -239,9 +239,10 @@ export const SELECTION_MODE_LABELS = {
   rect: '矩形框选',
   /** 键是 `MapEditor.SelectionMode` 的取值 `brush`（它指的是**笔迹**扫过，不是地形笔刷） */
   brush: '笔迹框选',
+  polygon: '多边形框选',
 } as const
 
-export function selectionModeLabel(mode: 'rect' | 'brush'): string {
+export function selectionModeLabel(mode: 'rect' | 'brush' | 'polygon'): string {
   return SELECTION_MODE_LABELS[mode]
 }
 

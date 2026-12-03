@@ -239,6 +239,8 @@ export interface MapOverlayOptions {
   getCellSelection?: () => CellSelection
   /** 进行中的路径/区域草稿（预览用；由编辑器提供） */
   getDraft?: () => MapDraft | null
+  /** 多边形选择进行中的预览（与绘制草稿分开：两者可能同时存在） */
+  getPolygonDraft?: () => MapDraft | null
   /** 名称字号倍率（用户设置；1 = 默认） */
   getLabelScale?: () => number
   /**
@@ -1196,6 +1198,9 @@ export class MapOverlay {
 
     const draft = this.options.getDraft?.() ?? null
     if (draft) drawDraft(ctx, layer, draft)
+    // 多边形选择的预览（顶点 + 橡皮筋）：复用绘制草稿那套渲染，单独一层来源
+    const polygonDraft = this.options.getPolygonDraft?.() ?? null
+    if (polygonDraft) drawDraft(ctx, layer, polygonDraft)
 
     // 选中高亮画在**最上层**（连草稿预览之上）：用户点了某个对象之后，第一眼要看到"选中了谁"。
     // 统计字段只在真的画了的时候才有值 —— 于是"高亮没画"能被断言抓到，而不是靠肉眼看截图。

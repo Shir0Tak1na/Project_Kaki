@@ -499,6 +499,7 @@ export class MapLayerManager {
         }),
       // 进行中的路径/区域草稿：与地形同帧绘制（橡皮筋要每帧跟随光标）
       getDraft: () => this.entries.get(canvasPath)?.editor.getDraft() ?? null,
+      getPolygonDraft: () => this.entries.get(canvasPath)?.editor.getPolygonSelectionDraft() ?? null,
       // 名称字号倍率：来自插件设置
       getLabelScale: () => this.deps.getLabelScale?.() ?? 1,
       // 图层可见性（含 grid 与 labels）：六个层唯一的入口，每帧现读；W4-2 起按**这张画布**那张地图解析

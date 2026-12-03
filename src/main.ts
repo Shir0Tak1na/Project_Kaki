@@ -56,6 +56,7 @@ import type { BBox } from './core/viewport.ts'
 import type { Point } from './core/hex.ts'
 import { PlaceMarkerModal, type PlaceModalFactory } from './ui/PlaceMarkerModal.ts'
 import { ReportModal, type ReportModalFactory, type ReportModalOptions } from './ui/ReportModal.ts'
+import { HistoryPanelModal, type HistoryPanelFactory } from './ui/historyPanel.ts'
 import { AssetSuggestModal, type AssetPickerKind, type AssetPickerOptions, type ImagePickerFactory } from './ui/AssetSuggestModal.ts'
 import { MapPanelView, MAP_PANEL_VIEW_TYPE, type BatchEditInfo, type PluginAction } from './ui/MapPanel.ts'
 import type { ToolControlsHost } from './ui/toolSections.ts'
@@ -285,6 +286,8 @@ export default class ProjectKakiPlugin extends Plugin {
    * 测试里替换成"只记下 options"的替身，就能直接断言报告正文，而不必去读界面。
    */
   private reportModalFactory: ReportModalFactory = (app, options) => new ReportModal(app, options)
+  /** 撤销历史面板工厂（同样可注入替身，见 `setHistoryPanelFactory`） */
+  private historyPanelFactory: HistoryPanelFactory = (app, options) => new HistoryPanelModal(app, options)
   /**
    * 图片选择器的工厂：默认用真实的 `AssetSuggestModal`，可被替换（自动化测试）。
    *
@@ -797,6 +800,15 @@ export default class ProjectKakiPlugin extends Plugin {
         run: () => this.toolControlsHost().setSelectionMode('brush'),
       },
       {
+        id: 'selection-mode-polygon',
+        name: '选择方式：多边形框选',
+        icon: 'pentagon',
+        group: 'edit',
+        available: hasLayer,
+        describe: () => '逐点单击围出多边形、双击结束（Esc 取消），与侧栏同一个入口',
+        run: () => this.toolControlsHost().setSelectionMode('polygon'),
+      },
+      {
         id: 'undo-map-edit',
         name: '撤销地图编辑',
         icon: 'undo-2',
@@ -834,6 +846,33 @@ export default class ProjectKakiPlugin extends Plugin {
             return
           }
           new Notice(editor.redo() ? '已重做一步地图编辑' : '没有可重做的地图编辑', 4000)
+        },
+      },
+      {
+        // 历史面板：列出全部步骤，点某一条撤 / 重做到那一步（只读面板，不改撤销语义）
+        id: 'open-history-panel',
+        name: '打开撤销历史面板',
+        icon: 'list-ordered',
+        group: 'edit',
+        panelHidden: true,
+        available: () => activeEditor() !== null,
+        describe: () => {
+          const view = activeEditor()?.historyView()
+          if (!view) return '需要先启用地图层'
+          return view.total === 0 ? '还没有可撤销的操作' : `共 ${view.total} 步，当前在第 ${view.cursor} 步`
+        },
+        run: () => {
+          const editor = activeEditor()
+          if (!editor) {
+            new Notice('当前 Canvas 未启用地图层。', NOTICE_MAX_MS)
+            return
+          }
+          this.historyPanelFactory(this.app, {
+            getState: () => editor.historyView(),
+            onJump: (step) => {
+              editor.jumpToHistoryStep(step)
+            },
+          }).open()
         },
       },
       {
@@ -3518,6 +3557,11 @@ export default class ProjectKakiPlugin extends Plugin {
    */
   setReportModalFactory(factory: ReportModalFactory): void {
     this.reportModalFactory = factory
+  }
+
+  /** 替换撤销历史面板（自动化测试用；不改动则为真实对话框） */
+  setHistoryPanelFactory(factory: HistoryPanelFactory): void {
+    this.historyPanelFactory = factory
   }
 
   /**

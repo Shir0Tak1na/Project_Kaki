@@ -40,7 +40,7 @@ import { MAP_DOCUMENT_VERSION, cellsEqual } from '../data/mapDocument.ts'
 import type { MapDefinitions } from '../data/mapDocument.ts'
 import { cellsAlongSegment } from './brushPath.ts'
 import { brushCellValue, type BrushOp } from './brushValue.ts'
-import { History, applyOp, opsFromPrevious, opsFromPreviousOf, type MapOp } from './history.ts'
+import { History, applyOp, opsFromPrevious, opsFromPreviousOf, type HistoryEntryView, type MapOp } from './history.ts'
 import type { ElevationCalibration } from '../render/elevationUnits.ts'
 import { sameCalibration } from '../render/elevationUnits.ts'
 import { sameDataDefaults, type DataDefaults } from '../render/dataDefaults.ts'
@@ -65,6 +65,7 @@ import {
   applyRuleToSelection,
   applySelectionOperation,
   buildStampClipboard,
+  cellsInPolygon,
   cellsInRect,
   cloneTerrainCell,
   expandSelectionByRings,
@@ -245,7 +246,7 @@ export type EditorTool = 'brush' | 'marker' | 'label' | 'path' | 'region'
  * 两者都是"左键拖动"，所以必须有一个可选的状态来区分 —— 而不是靠修饰键
  * （修饰键已经被"加选 / 取消"占用，§C.1 那张表里写死了）。
  */
-export type SelectionMode = 'rect' | 'brush'
+export type SelectionMode = 'rect' | 'brush' | 'polygon'
 
 /**
  * 数值图层笔刷的算法（施工文件 §E）—— 定义与逐格实现都在 `brushValue.ts`，这里只转出。
@@ -823,8 +824,120 @@ export class MapEditor {
   setSelectionMode(mode: SelectionMode): void {
     if (this.selectionMode === mode) return
     this.cancelCellDrag()
+    // 切走选择方式时，进行中的多边形手势一并作废（否则预览会残留到别的模式里）
+    this.cancelPolygonSelection()
     this.selectionMode = mode
     this.options.onStateChanged?.()
+  }
+
+  /* ------------------------------------------- 多边形选择（复用区域那套顶点采集） */
+
+  /**
+   * 进行中的多边形选择。顶点是**世界坐标**，提交前不碰文档。
+   *
+   * 与 `cellDrag` 分开存：矩形/笔迹是"按下—拖动—抬手"的连续手势，
+   * 多边形是"多次点击 + 双击/回车结束"的离散手势，混在一个状态里会让双方都变复杂。
+   */
+  private polygonSelection: {
+    points: Point[]
+    cursor: Point | null
+    operation: SelectionOperation
+    /** 手势开始时的选择：加选 / 取消都以它为底（与拖动框选同一条口径） */
+    base: CellSelection
+  } | null = null
+
+  isPolygonSelecting(): boolean {
+    return this.polygonSelection !== null
+  }
+
+  /** 这个顶点是不是"离上一个点太近"（双击的第二次点击不该再加一个重复顶点） */
+  private static readonly POLYGON_MIN_STEP_WORLD = 2
+
+  /**
+   * 加一个顶点（第一次点击会开始这次手势）。返回是否接受。
+   *
+   * 只在 `selectionMode === 'polygon'` 下生效 —— 防止别的模式误调。
+   */
+  addPolygonSelectionPoint(world: Point, operation: SelectionOperation): boolean {
+    if (this.selectionMode !== 'polygon') return false
+    const point = { x: world.x, y: world.y }
+    if (this.polygonSelection === null) {
+      this.polygonSelection = { points: [point], cursor: null, operation, base: this.cellSelection }
+      this.notifySelectionChanged()
+      return true
+    }
+    const last = this.polygonSelection.points[this.polygonSelection.points.length - 1]!
+    if (Math.hypot(point.x - last.x, point.y - last.y) < MapEditor.POLYGON_MIN_STEP_WORLD) return false
+    this.polygonSelection.points.push(point)
+    this.polygonSelection.cursor = null
+    this.notifySelectionChanged()
+    return true
+  }
+
+  /** 橡皮筋跟随光标（预览用；不改顶点） */
+  updatePolygonSelectionCursor(world: Point): void {
+    if (this.polygonSelection === null) return
+    this.polygonSelection.cursor = { x: world.x, y: world.y }
+    this.notifySelectionChanged()
+  }
+
+  /**
+   * 结束多边形：把**格心落在多边形内**、且地图里已有的格并入选择。
+   *
+   * 复用 `hitTestPolygon`（与区域点选同一套判定），并沿用矩形框选的口径：
+   * 只收已有地形数据的格、判据是格心。
+   *
+   * @returns 是否真的提交了（顶点不足 3 个 ⇒ 取消，返回 false）
+   */
+  finishPolygonSelection(): boolean {
+    const state = this.polygonSelection
+    this.polygonSelection = null
+    if (state === null || state.points.length < 3) {
+      this.notifySelectionChanged()
+      return false
+    }
+    const document_ = this.options.getDocument()
+    if (!document_) {
+      this.notifySelectionChanged()
+      return false
+    }
+    const grid = document_.grid
+    const keys = cellsInPolygon(document_, grid, state.points)
+    const next = applySelectionOperation(state.base, keys, state.operation)
+    this.setCellSelection(next)
+    return true
+  }
+
+  /** 取消进行中的多边形（Esc / 切模式）；不改变已有选择 */
+  cancelPolygonSelection(): boolean {
+    if (this.polygonSelection === null) return false
+    this.polygonSelection = null
+    this.notifySelectionChanged()
+    return true
+  }
+
+  /**
+   * 多边形选择进行中的预览草稿（`MapOverlay` 用 `drawDraft` 直接画）。
+   *
+   * 用 `MapDraft` 的形状而不是另造一个预览结构：区域绘制的预览已经处理了
+   * 顶点手柄 / 橡皮筋 / 半透明填充，这里没必要再写一份"看起来差不多"的。
+   */
+  getPolygonSelectionDraft(): MapDraft | null {
+    const state = this.polygonSelection
+    if (state === null) return null
+    return {
+      kind: 'region',
+      points: [...state.points],
+      clickCount: state.points.length,
+      mode: 'free',
+      cursor: state.cursor,
+      color: '#4c8bf5',
+      width: 2,
+      smooth: false,
+      taper: false,
+      cap: 'round',
+      join: 'round',
+    }
   }
 
   /** 这一点属于哪一格（只做坐标换算，不看文档里有没有这一格） */
@@ -1229,6 +1342,32 @@ export class MapEditor {
   /** 最近一条历史的标签（撤销面板 / 状态提示要能读懂"刚才做了什么"） */
   getUndoLabel(): string | null {
     return this.history.peekLabel()
+  }
+
+  /**
+   * 历史面板要的数据（只读）：全部步骤（时间正序）+ 游标 + 上限。
+   *
+   * 一次算完而不是面板逐条问编辑器：面板是纯视图，不该知道 `History` 的内部结构。
+   */
+  historyView(): { entries: HistoryEntryView[]; cursor: number; total: number; limit: number } {
+    const entries = this.history.entries()
+    return { entries, cursor: this.history.cursor(), total: entries.length, limit: this.history.getLimit() }
+  }
+
+  /**
+   * 跳到"第 `step` 步完成之后"（面板点某一行）。
+   *
+   * 内部只是连续 undo / redo —— **与用户按若干次撤销完全等价**，没有"合并 / 跨文件"之类的私货。
+   * 有移动才触发一次保存与状态刷新（不是每步刷一次）。
+   */
+  jumpToHistoryStep(step: number): boolean {
+    const document_ = this.options.getDocument()
+    if (!document_) return false
+    if (this.history.jumpTo(step, document_) === 0) return false
+    this.options.onChanged()
+    this.options.onSaveRequested?.()
+    this.options.onStateChanged?.()
+    return true
   }
 
   /** 检查器要显示的那一条（找不到对象时返回 null，见 `describeSelection`） */
