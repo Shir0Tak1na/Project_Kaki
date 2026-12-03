@@ -367,6 +367,14 @@ export interface EditorStatus {
   brushRadius: number
   undo: number
   redo: number
+  /**
+   * 「上一步做了什么」——最近一条**可撤销**历史的标签；没有可撤销项时 `null`。
+   *
+   * 为什么放进状态而不是让浮窗直接问编辑器：浮窗只认 `getStatus()` 这一个入口
+   * （见 `MapToolbar` 的 `MapEditorLike`），多开一条查询口子等于让它在两处各读一次状态。
+   * 它是**派生值**（撤销栈顶的 label），不是第二份状态。
+   */
+  undoLabel: string | null
   painting: boolean
   /** 当前笔画已覆盖的格数（工具栏可显示） */
   strokeCells: number
@@ -521,6 +529,7 @@ export class MapEditor {
       brushRadius: this.brushRadius,
       undo: size.undo,
       redo: size.redo,
+      undoLabel: this.history.peekLabel(),
       painting: this.strokePrevious !== null,
       strokeCells: this.strokeCells.length,
       strokeNoChange: this.strokeNoChange,

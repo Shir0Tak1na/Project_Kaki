@@ -84,6 +84,14 @@ export class MapToolbar {
   private readonly statusEl: HTMLElement
   /** 提示行：下一步能按什么键 / 去哪里找那些已经搬进侧栏的控件 */
   private readonly hintEl: HTMLElement
+  /**
+   * 「上一步：<label>」——**最近一条可撤销历史做了什么**。
+   *
+   * 为什么放在浮窗而不是另开一个 toast：用户报的是"只看得见能不能撤，看不见撤的是什么"，
+   * 而浮窗本来就是"我现在是什么状态"的家（见文件头三条分工）。它是一行**只读文字**，
+   * 没有可撤销项时整行隐藏 —— 不新增第二个浮窗。
+   */
+  private readonly historyEl: HTMLElement
   private readonly undoButton: HTMLButtonElement
   private readonly redoButton: HTMLButtonElement
 
@@ -130,6 +138,12 @@ export class MapToolbar {
     })
     historyGroup.append(this.undoButton, this.redoButton)
     this.root.appendChild(historyGroup)
+
+    // 上一步做了什么：撤销/重做按钮旁边的一行只读文字（没有可撤销项时整行隐藏）
+    this.historyEl = doc.createElement('div')
+    this.historyEl.className = 'fc-toolbar-history'
+    this.historyEl.dataset.fcToolbarHistory = '1'
+    this.root.appendChild(this.historyEl)
 
     this.hintEl = doc.createElement('div')
     this.hintEl.className = 'fc-toolbar-hint'
@@ -274,6 +288,11 @@ export class MapToolbar {
     this.redoButton.disabled = status.redo === 0
     this.undoButton.textContent = `撤销${status.undo > 0 ? ` (${status.undo})` : ''}`
     this.redoButton.textContent = `重做${status.redo > 0 ? ` (${status.redo})` : ''}`
+
+    // 「上一步：<label>」：全部撤销后 `undoLabel` 为 `null`，这一行自己消失
+    const undoLabel = status.undoLabel
+    this.historyEl.textContent = undoLabel === null ? '' : `上一步：${undoLabel}`
+    this.historyEl.style.display = undoLabel === null ? 'none' : ''
 
     this.hintEl.textContent = this.hintLine(status, painting)
   }

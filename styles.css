@@ -196,6 +196,17 @@
   font-size: 11px;
 }
 
+/* 「上一步：<label>」——只读一行，没有可撤销项时由 JS 设 display:none */
+.fc-toolbar-history {
+  flex-basis: 100%;
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ---- 选择信息卡（右上角，占原工具浮窗的位置；施工文件 §C.4 / §F.3）---- */
 .fc-selection-card {
   position: absolute;

@@ -14466,6 +14466,70 @@ console.log('\n场景 57：选区几何（扩展 / 收缩 / 方向推 / 魔棒�
   plugin.onunload()
 }
 
+// ---------------------------------------------- 场景 58：浮窗「上一步：<label>」
+/**
+ * T3-a：用户报"只看得见能不能撤，看不见撤的是什么"。
+ *
+ * 验收（逐条可判伪）：
+ * 1. 连续 3 次操作 → 浮窗那一行显示**最后一次**的 label；
+ * 2. 撤销一次 → 显示**再上一次**的；
+ * 3. 全部撤销 → 那一行隐藏（`display:none` 且文字为空）。
+ *
+ * 破坏性验证：把 `getStatus()` 里的 `undoLabel` 改成恒 `null` ⇒ 第 1 条变红；
+ * 把它改成恒读 `redo` 栈顶 ⇒ 第 2 条变红。
+ */
+console.log('\n场景 58：浮窗「上一步：<label>」—— 撤销时看得见撤的是什么')
+{
+  const canvas = makeCanvas()
+  const app = makeApp(canvas)
+  const plugin = await loadPlugin(app)
+  const store = plugin.getStore()
+  const layers = plugin.getLayerManager()
+  const canvasPath = 'Maps/World.canvas'
+  const tick = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms))
+  await store.createMap({ name: 'World', folder: 'Maps', canvasPath })
+  runCommand(plugin, 'toggle-map-layer')
+  await tick(90)
+
+  const editor = layers.getActiveEditor()
+  const document_ = layers.getDocument(canvasPath)
+  document_.terrain['0_0'] = { t: 'forest', temp: 1 }
+  document_.terrain['1_0'] = { t: 'forest', temp: 1 }
+
+  const wrapper = canvas.wrapperEl
+  const toolbarEl = collectByClass(wrapper, 'fc-toolbar')[0]
+  const historyLine = () => collectByClass(toolbarEl, 'fc-toolbar-history')[0]
+  check('浮窗里有「上一步」那一行（初始隐藏）', historyLine() !== undefined && historyLine().style.display === 'none', String(historyLine()?.textContent))
+
+  // 三次操作**用不同字段**，这样"最后一次"与"再上一次"的 label 才不是同一句话
+  editor.setCellSelection(['0_0', '1_0'])
+  editor.setSelectionCellsField('temp', 11)
+  editor.setSelectionCellsField('depth', 22)
+  editor.setSelectionCellsField('c', '#884422')
+  check(
+    '连续 3 次操作后，显示**最后一次**的 label',
+    historyLine().textContent === '上一步：整批设置 2 格的单格叠加色' && historyLine().style.display !== 'none',
+    String(historyLine().textContent),
+  )
+
+  runCommand(plugin, 'undo-map-edit')
+  check(
+    '撤销一次后，显示**再上一次**的 label（不是刚才撤掉的那条）',
+    historyLine().textContent.startsWith('上一步：整批设置 2 格的深度') && editor.getStatus().undo === 2,
+    `text=${String(historyLine().textContent)} / undo=${editor.getStatus().undo}`,
+  )
+
+  runCommand(plugin, 'undo-map-edit')
+  runCommand(plugin, 'undo-map-edit')
+  check(
+    '全部撤销后那一行消失（文字为空 + display:none）',
+    editor.getStatus().undo === 0 && historyLine().textContent === '' && historyLine().style.display === 'none',
+    `text=${String(historyLine().textContent)} / display=${historyLine().style.display} / undo=${editor.getStatus().undo}`,
+  )
+
+  plugin.onunload()
+}
+
 // ---------------------------------------------- 文档基线自检（防止基线漂移）
   /**
    * 文档里写着"本次冒烟有多少条断言"，这里让它自己对一次账。
