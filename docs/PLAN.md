@@ -321,7 +321,7 @@
    现在筛选器能说「所有水域」（一次命中 水域 / 沼泽 / 自定义的水域地形）。
    **未做**：笔刷"只刷水域"、图例按标签折叠（见 `DEVLOG.md` §十四 的"如实记"）。
    流水见 `DEVLOG.md` §十四，教训 `ENGINEERING-NOTES.md` §5.85。
-2. **图层混合模式**（`globalCompositeOperation`：multiply / screen / overlay / soft-light）；
+2. ~~**图层混合模式**~~ ✅ **已做并随 1.4.3 发版（2026-11-15，`DEVLOG.md` §十七）**：`globalCompositeOperation` × multiply / screen / overlay / soft-light，导出同一条 `mix-blend-mode`；
 3. ~~**版本迁移链**~~ ❌ **审计后判定不需要（2026-11-15，`DEVLOG.md` §二十一）**：解析入口本来就没有版本分支，
    v1 / v2 是「有没有 `definitions` 段」的结构差异；升级只在用户改定义那一刻发生；
 4. **选区复制/粘贴（图章）+ 六角 60° 旋转**（依赖 C 的选择系统）；
