@@ -6,8 +6,8 @@
 > **维护规则**：只记**已完成**并验证过的东西；未完成的在 `PLAN.md`；教训与踩坑在 `ENGINEERING-NOTES.md` §5。
 > 每轮收尾时**追加**一节，不要把历史改写掉（历史是用来判断"这个决定什么时候、因为什么做的"）。
 >
-> **当前基线**（2026-11-15 选区图章后）：构建 **96 模块 / 1698.3 KiB** · `tsc` **0 错** ·
-> 单测 **788** · 冒烟 **56 场景 / 1725 断言** · 已发布 **1.4.3**（2026-11-15）。
+> **当前基线**（2026-12-03 交互三件后）：构建 **97 模块 / 1731.6 KiB** · `tsc` **0 错** ·
+> 单测 **793** · 冒烟 **60 场景 / 1748 断言** · 已发布 **1.4.3**（2026-11-15）。
 > 逐轮数字的对照表在本文件 §二；"哪一版装了哪一块"看 `HANDOFF.md` 的「版本流水」。
 
 ---
@@ -1874,6 +1874,55 @@ v1 老图第一次改定义要升到 v2，撤销必须把这个数字也还原�
    连按 6 次回到原位；每次都能单独撤销；
 4. 粘贴到已有地形处 → 被覆盖，撤销能还原；目标格若带未知字段，粘贴后仍在（可用手写 JSON 验）；
 5. 没有选区时打开命令面板：这四条命令**不出现**（不是灰的）。
+
+---
+
+## 二十七、选区几何 / 批量替换 + 交互三件（2026-12-03）
+
+> 补记：上一轮（§二十六 之后）的「选区扩展/收缩/方向推/魔棒/`//replace`」当时只落了代码与测试，
+> 本节一并把文档补齐；本轮 T3 的三件（浮窗上一步 / 调试浮层 / 命令化）也在这里。
+
+### 27.1 选区几何 + `//replace A B`
+
+- 纯函数进 `src/render/selectionSet.ts`：`expandSelectionByRings` / `shrinkSelectionByRings` /
+  `AXIAL_DIRECTIONS` + `shiftSelectionInDirection`。
+- **收缩的口径**：从"选区最外层"向内 BFS 数**到选区外的距离**，剥掉 `depth <= rings` 的那圈。
+  不用"内部邻居数 < 6"的近似 —— 直线形的两端会漏剥（这是写测试时先用错口径踩出来的）。
+- 魔棒复用已有的 `expandSelectionByTerrain`（同地形连通 BFS）；**数值容差这一版没做**，
+  写进 FEATURE-AUDIT 的"未做"（不做半成品）。
+- `//replace` 的语义：**只改 `t` 字段**，温度/深度/群系/未知键原样；A/B 必须是已知地形
+  （内置 9 + 本文件自定义）；一次 `commit(ops, label)` = 一条历史。
+- 验证：单测 +5；冒烟场景 57 +11 断言。破坏性验证两处（整格替换 ⇒ 温度丢失那条红；
+  绕过未知地形校验 ⇒ "一格都没写"那条红）。
+
+### 27.2 「上一步：<label>」浮窗（T3-a）
+
+- `EditorStatus` 新增**派生**字段 `undoLabel = History.peekLabel()`；`MapToolbar` 在撤销/重做
+  按钮下方渲染一行只读文字，没有可撤销项时 `display:none`。**没有新增第二个浮窗**。
+- 为什么不做成 `MapPanel` 的签名项：这一行属于画布浮窗，浮窗每帧只改文字、不重建 DOM；
+  面板签名管的是侧栏三节，两者互不相干。
+- 验证：冒烟场景 58 +4 断言；破坏性验证（`undoLabel` 恒 `null` ⇒ 2 红）。
+
+### 27.3 调试浮层（T3-b）
+
+- `src/render/debugOverlay.ts`：节点只在 `setEnabled(true)` 建一次，`update()` 只改文字；
+  **关闭 = `root.remove()`**（不是 `display:none`，验收明确要求"节点真的增删"）。
+- 数据来源：`MapOverlay.getStats()`（`renderPlan` / `buildPlacements` 每帧写入）+
+  编辑器选中 + 已加载文档规模。为此给 `OverlayStats` 加了 `lastLabelCount` / `lastProjectionSource`，
+  给 `MapOverlayOptions` 加了 `onDrawn`（一帧画完才通知，数字与画面同源）。
+- 开关是**会话级**（`MapLayerManager.debugOverlayEnabled`），默认关、不进设置页；
+  命令 `toggle-debug-overlay`，`panelHidden` 但**不** devOnly（用户排障也能用）。
+- 验证：冒烟场景 59 +4 断言；破坏性验证（关时改成 `display:none` ⇒ 第 4 条红）。
+
+### 27.4 选择方式 / 笔刷命令化（T3-c）
+
+- 8 条命令（`brush-set-field-{terrain,temperature,depth,biome}`、`brush-radius-±1`、
+  `selection-mode-{rect,brush}`）**只转发**到 `toolControlsHost()` 的同一方法 ——
+  与侧栏三节是同一份实现，命令里不复制"写状态 + 重绘"。
+- 验证：冒烟场景 60 +4 断言（给 `editor.setBrushField` 打桩，命令路径与 UI 路径都要经过它）；
+  破坏性验证（温度命令绕过 Host 直接改字段 ⇒ 2 红）。
+
+四道门终值：构建 97 模块 / 1731.6 KiB · `tsc` 0 错 · 单测 793 · 冒烟 60 场景 / 1748 断言。
 
 ---
 

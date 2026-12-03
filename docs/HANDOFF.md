@@ -7,7 +7,7 @@
 
 # Project Kaki：Agent 交接说明
 
-更新时间：2026-11-15
+更新时间：2026-12-03
 
 这份文档给下一位开发 agent 使用。项目名是 **Project Kaki**（译名 Project 垣，只在第一次出现时标注即可），
 插件 ID 已改为 `project-kaki`（`scripts/deploy.mjs` 会自动迁移旧目录的旧 ID 设置与启用项）。
@@ -24,7 +24,7 @@
 - 默认测试库：`E:\ObsidianPulgins\test-vault`（插件目录为 `plugins\project-kaki`）
 - 正式库：`D:\TOS\万千旅路｜Thousands of Sands`，未经用户明确要求不要部署。
 - 代码仓库：`https://github.com/Shir0Tak1na/Project_Kaki`（Apache-2.0，`origin` / `main`）
-- 单元测试：788 个通过
+- 单元测试：793 个通过
 - 冒烟测试：60 个场景、1748 条断言全部通过
 - 类型检查必须为 0 错（`node node_modules/typescript/bin/tsc --noEmit`）
 - `git`：工作区**干净**；**已发版到 `1.4.3`**（tag `1.4.3`，Release 由 tag 推送触发）。
