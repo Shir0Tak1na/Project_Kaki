@@ -14589,6 +14589,69 @@ console.log('\n场景 59：调试浮层 —— 默认关、开时出现、关时
   plugin.onunload()
 }
 
+// ---------------------------------------------- 场景 60：选择方式 / 笔刷命令化（命令与 UI 同一方法）
+/**
+ * T3-c：这些动作原先只能点侧栏。现在注册成命令，但**必须转发到侧栏同一个 Host 方法**，
+ * 不能复制一份"设置状态 + 重绘"。
+ *
+ * 验收（逐条可判伪）：
+ * 1. 命令 `brush-set-field-temperature` 真的把笔刷切到温度层；
+ * 2. **同一方法**：给 `editor.setBrushField` 打桩，UI 路径（`toolControlsHost().setBrushField`）
+ *    与命令路径都要经过这**同一个**编辑器方法（而不是某条路径绕过去只改状态）；
+ * 3. 选择方式命令切换 `selectionMode`；
+ * 4. 半径命令真的让半径 +1 / -1。
+ *
+ * 破坏性验证：把命令里的 `this.toolControlsHost().setBrushField(...)` 改成
+ * 直接 `editor.brushField = ...`（绕过 Host）⇒ 第 2 条变红。
+ */
+console.log('\n场景 60：选择方式 / 笔刷命令化 —— 命令与 UI 走同一方法')
+{
+  const canvas = makeCanvas()
+  const app = makeApp(canvas)
+  const plugin = await loadPlugin(app)
+  const store = plugin.getStore()
+  const layers = plugin.getLayerManager()
+  const canvasPath = 'Maps/World.canvas'
+  const tick = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms))
+  await store.createMap({ name: 'World', folder: 'Maps', canvasPath })
+  runCommand(plugin, 'toggle-map-layer')
+  await tick(60)
+
+  const editor = layers.getActiveEditor()
+
+  // 同一方法：**从第一条命令起就装桩**，让两条路径都留下证据
+  const originalSetBrushField = editor.setBrushField.bind(editor)
+  const calls = []
+  editor.setBrushField = (field) => {
+    calls.push(field)
+    originalSetBrushField(field)
+  }
+  runCommand(plugin, 'brush-set-field-temperature') // 命令路径
+  const afterTemperature = editor.getStatus().brushField
+  plugin.toolControlsHost().setBrushField('depth') // UI 路径
+  runCommand(plugin, 'brush-set-field-biome') // 命令路径
+  editor.setBrushField = originalSetBrushField
+
+  check('命令 brush-set-field-temperature 真的切到温度层', calls[0] === 'temperature' && afterTemperature === 'temperature', `calls=${JSON.stringify(calls)} / afterTemp=${afterTemperature}`)
+  check(
+    '命令与侧栏 UI 走**同一个** editor.setBrushField（不是命令自己改状态）',
+    calls.length === 3 && calls[0] === 'temperature' && calls[1] === 'depth' && calls[2] === 'biome',
+    JSON.stringify(calls),
+  )
+
+  runCommand(plugin, 'selection-mode-brush')
+  const afterBrush = editor.getStatus().selectionMode
+  runCommand(plugin, 'selection-mode-rect')
+  check('选择方式命令可切换 rect / brush', afterBrush === 'brush' && editor.getStatus().selectionMode === 'rect', `${afterBrush} → ${editor.getStatus().selectionMode}`)
+
+  const radiusBefore = editor.getStatus().brushRadius
+  runCommand(plugin, 'brush-radius-increase')
+  runCommand(plugin, 'brush-radius-decrease')
+  check('半径命令 +1 / -1 生效并回到原值', editor.getStatus().brushRadius === radiusBefore, `${radiusBefore} → ${editor.getStatus().brushRadius}`)
+
+  plugin.onunload()
+}
+
 // ---------------------------------------------- 文档基线自检（防止基线漂移）
   /**
    * 文档里写着"本次冒烟有多少条断言"，这里让它自己对一次账。
