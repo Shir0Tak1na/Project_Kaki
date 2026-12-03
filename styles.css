@@ -207,6 +207,33 @@
   white-space: nowrap;
 }
 
+/* ---- 调试浮层（右下角，F3 式只读小面板；命令 toggle-debug-overlay）---- */
+.fc-debug-overlay {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 30;
+  max-width: min(360px, calc(100% - 24px));
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--background-secondary) 88%, transparent);
+  border: 1px solid var(--background-modifier-border);
+  color: var(--text-muted);
+  font-family: var(--font-monospace);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  /* 只读浮层：任何情况下都不拦画布手势 */
+  pointer-events: none;
+  user-select: none;
+}
+
+.fc-debug-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ---- 选择信息卡（右上角，占原工具浮窗的位置；施工文件 §C.4 / §F.3）---- */
 .fc-selection-card {
   position: absolute;

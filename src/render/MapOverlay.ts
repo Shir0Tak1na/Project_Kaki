@@ -93,6 +93,15 @@ export interface OverlayStats {
   lastPathCount: number
   lastRegionCount: number
   lastMarkerCount: number
+  /** 本帧可见的**文字标注**个数（`buildPlacements` 的产物里 `kind === 'label'` 的那部分） */
+  lastLabelCount: number
+  /**
+   * 本帧投影是怎么判出来的（`anchorSource / scaleSource`，与诊断报告第 5 节同一套词）。
+   *
+   * 调试浮层要显示"当前投影来源"，而这个判定本来就发生在 `redrawNow` 里（`buildProjection`）；
+   * 让浮层再调一次等于每帧多算一遍，且可能得到与画面不一致的答案。
+   */
+  lastProjectionSource: string | null
   /**
    * 本帧按"整片一张图"画出来的连通块数量。
    *
@@ -186,6 +195,13 @@ export interface MapOverlayOptions {
   ) => MarkerPlacement[]
   /** 点击带链接的标记 */
   onOpenLink?: (link: string) => void
+  /**
+   * 一帧画完之后的通知（调试浮层用它刷新数字）。
+   *
+   * 为什么不做成"浮层自己定时采样"：那样会读到两帧之间的半成品状态，
+   * 也会在没有任何重绘时白烧 CPU。挂在这一帧真正结束的位置，数字与画面同源。
+   */
+  onDrawn?: () => void
   /** 右键删除标记/标注 */
   onDeleteMarker?: (placement: MarkerPlacement) => void
   /** 按下标记/文字时先选中它（用户要的「先选中，再决定操作」） */
@@ -356,6 +372,8 @@ export class MapOverlay {
     lastPathCount: 0,
     lastRegionCount: 0,
     lastMarkerCount: 0,
+    lastLabelCount: 0,
+    lastProjectionSource: null,
     lastImageRegionCount: 0,
     lastDrawOrder: [],
     lastOverlayDrawn: 0,
@@ -517,7 +535,8 @@ export class MapOverlay {
     try {
       const document_ = this.getDocument()
       const viewportRect = readViewportRect(this.handle.canvas)
-      const { projection } = buildProjection(this.handle.canvas)
+      const projectionResult = buildProjection(this.handle.canvas)
+      const { projection } = projectionResult
 
       if (!document_ || !viewportRect || !projection) {
         this.container.style.display = 'none'
@@ -587,11 +606,19 @@ export class MapOverlay {
         region: labelCssPx(plan.layer, 'region'),
       }
       this.stats.lastError = null
+      // 投影来源与画面同一帧、同一份判定（调试浮层读它，不另算一遍）
+      this.stats.lastProjectionSource = `${projectionResult.anchorSource} / ${projectionResult.scaleSource}`
     } catch (error) {
       this.stats.lastError = error instanceof Error ? error.message : String(error)
       console.error('[project-kaki] 重绘失败', error)
     } finally {
       this.stats.lastDurationMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - started
+      // 一帧结束才通知：浮层读到的数字与刚画出来的画面一致
+      try {
+        this.options.onDrawn?.()
+      } catch {
+        // 浮层出问题不该影响渲染
+      }
     }
   }
 
@@ -703,13 +730,17 @@ export class MapOverlay {
     this.markerLayer.setVisible(showMarkers)
     if (!showMarkers) {
       this.stats.lastMarkerCount = 0
+      this.stats.lastLabelCount = 0
       return
     }
 
     const placements = this.options.getPlacements(document_, projection, viewportRect)
     this.markerLayer.sync(placements)
     this.markerLayer.setInteractive(this.markerInteractive)
-    this.stats.lastMarkerCount = placements.length
+    // 分开计数：调试浮层要分别看"标记 / 文字"的 placement 数，
+    // 而"两者之和"回答不了"文字没显示是不是 placement 裁掉了"这类问题
+    this.stats.lastMarkerCount = placements.filter((item) => item.kind === 'marker').length
+    this.stats.lastLabelCount = placements.filter((item) => item.kind === 'label').length
   }
 
   /** 选择模式下标记可点（打开链接 / 右键删除）；绘制模式下让位给放置手势 */

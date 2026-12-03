@@ -851,6 +851,29 @@ export default class ProjectKakiPlugin extends Plugin {
         run: () => this.openDefinitionManagerModal(),
       },
       {
+        id: 'toggle-debug-overlay',
+        name: '切换调试浮层（画布右下角只读面板）',
+        icon: 'bug',
+        group: 'dev',
+        // 排障工具：不占侧栏面板的位置，但**不** devOnly —— 用户遇到渲染问题时也能自己打开看
+        panelHidden: true,
+        available: () => this.layers !== null,
+        describe: () =>
+          this.layers?.getDebugOverlayEnabled()
+            ? '当前：开（再执行一次会移除节点）'
+            : '当前：关（默认；执行后右下角出现只读面板）',
+        run: () => {
+          const layers = this.layers
+          if (!layers) {
+            new Notice('地图层还没初始化。', NOTICE_MAX_MS)
+            return
+          }
+          const next = !layers.getDebugOverlayEnabled()
+          layers.setDebugOverlayEnabled(next)
+          new Notice(next ? '调试浮层已打开。' : '调试浮层已关闭。', NOTICE_MAX_MS)
+        },
+      },
+      {
         id: 'diagnose-canvas',
         name: '诊断当前 Canvas（开发用探针）',
         icon: 'stethoscope',

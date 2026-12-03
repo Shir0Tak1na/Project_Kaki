@@ -18,6 +18,7 @@ import { TextPromptModal, type TextPromptOptions } from '../ui/TextPromptModal.t
 import { MapToolbar } from '../ui/MapToolbar.ts'
 import { SelectionCard } from '../ui/SelectionCard.ts'
 import { MapOverlay, type OverlayStats } from './MapOverlay.ts'
+import { DebugOverlay } from './debugOverlay.ts'
 import { buildLegendEntries, type LegendDeps, type LegendEntry } from './legend.ts'
 import {
   DEFAULT_LAYER_VISIBILITY,
@@ -175,6 +176,8 @@ interface LayerEntry {
    * 工具条只显示状态与工具，只读的详情一律在卡片里 —— 于是侧栏那一栏可以专心做编辑。
    */
   selectionCard: SelectionCard | null
+  /** 调试浮层（右下角只读小面板）；关闭时为 `null`（节点被真正移除） */
+  debug: DebugOverlay | null
 }
 
 function asElement(value: unknown): HTMLElement | null {
@@ -202,6 +205,13 @@ export class MapLayerManager {
    * 能告诉我们检查器该显示谁的选中项。
    */
   private lastInspectorPath: string | null = null
+  /**
+   * 调试浮层是否开启（**插件会话内**的开关，不写设置）。
+   *
+   * 存在管理器上而不是每条 entry 上：用户在一张画布上打开它，再启用另一张画布时
+   * 应当沿用同一个开关状态 —— 否则"我明明开了它"会在切画布后变成"怎么没了"。
+   */
+  private debugOverlayEnabled = false
   constructor(deps: MapLayerManagerDeps) {
     this.deps = deps
   }
@@ -503,6 +513,8 @@ export class MapLayerManager {
           : undefined,
       // 名称字体族：来自插件设置（空串 = 跟随主题）。字体是"怎么看"，按 §5.1 判据留插件设置
       getLabelFontFamily: () => this.deps.getStylePalette?.().fontFamily ?? '',
+      // 一帧画完刷新调试浮层：数字与画面同源（见 `MapOverlayOptions.onDrawn`）
+      onDrawn: () => this.refreshDebugOverlay(canvasPath),
       // 自定义地形：目录与图片加载都从这里注入（渲染层不认识 vault）；目录**按这张地图解析**
       getCustomTerrains: () => this.deps.getCustomTerrains?.(this.entryDocument(canvasPath)) ?? [],
       // 标记图片走 `<img src>`（不是 canvas），所以这里交出一个**同步**的地址解析器
@@ -573,6 +585,8 @@ export class MapLayerManager {
         const entry = this.entries.get(canvasPath)
         entry?.toolbar?.refresh()
         entry?.selectionCard?.refresh()
+        // 选中格数进了调试浮层：任何编辑器状态变化都刷新一次（关闭时这里直接返回）
+        this.refreshDebugOverlay(canvasPath)
         // 侧栏那三节控件（工具 / 笔刷 / 选择方式）画的就是编辑器状态，必须跟着重绘
         this.deps.onEditorStateChanged?.()
       },
@@ -726,6 +740,7 @@ export class MapLayerManager {
       toolbar,
       legend: null,
       selectionCard,
+      debug: null,
     }
     // 先登记再挂载：getDocument 依赖 entries 里已有本条目
     this.entries.set(canvasPath, entry)
@@ -756,6 +771,12 @@ export class MapLayerManager {
     interaction.attach()
     interaction.notifyModeChanged(editor.mode)
 
+    // 调试浮层：开关是会话级的，新建 entry 时按当前开关决定要不要建（默认关 = 不建节点）
+    if (toolbarHost) {
+      entry.debug = new DebugOverlay(toolbarHost)
+      entry.debug.setEnabled(this.debugOverlayEnabled)
+      this.refreshDebugOverlay(canvasPath)
+    }
 
     return {
       canvasPath,
@@ -978,6 +999,50 @@ export class MapLayerManager {
     for (const canvasPath of [...this.enabled]) this.disable(canvasPath)
   }
 
+  /**
+   * 调试浮层开 / 关（会话级开关，不写设置、不进设置页）。
+   *
+   * 开：所有已启用的画布建出面板节点；关：**真正移除节点**（不是 display:none）。
+   * 新建 entry 时会沿用这个开关（见 `enable` 末尾）。
+   */
+  setDebugOverlayEnabled(enabled: boolean): void {
+    this.debugOverlayEnabled = enabled
+    for (const [canvasPath, entry] of this.entries) {
+      if (!entry.debug) continue
+      entry.debug.setEnabled(enabled)
+      this.refreshDebugOverlay(canvasPath)
+    }
+  }
+
+  getDebugOverlayEnabled(): boolean {
+    return this.debugOverlayEnabled
+  }
+
+  /**
+   * 刷新某个画布的调试浮层。
+   *
+   * 数据**全部取自已算好的产物**：`overlay.getStats()`（由 `renderPlan` / `buildPlacements`
+   * 每帧写入）、编辑器选中、已加载文档的规模。这里不重跑渲染计划。
+   */
+  private refreshDebugOverlay(canvasPath: string): void {
+    const entry = this.entries.get(canvasPath)
+    const debug = entry?.debug
+    if (!entry || !debug || !debug.isEnabled()) return
+    const stats = entry.overlay.getStats()
+    const document_ = entry.document
+    debug.update({
+      frameCells: stats.lastCellCount,
+      framePaths: stats.lastPathCount,
+      frameRegions: stats.lastRegionCount,
+      culledCells: stats.lastCulledCells,
+      markers: stats.lastMarkerCount,
+      labels: stats.lastLabelCount,
+      selectedCells: entry.editor.getCellSelection().length,
+      documentSummary: `地形 ${Object.keys(document_.terrain).length} · 标记 ${document_.markers.length} · 文字 ${document_.labels.length} · 路径 ${document_.paths.length} · 区域 ${document_.regions.length}`,
+      projectionSource: stats.lastProjectionSource,
+    })
+  }
+
   private detachEntry(canvasPath: string): void {
     const entry = this.entries.get(canvasPath)
     if (!entry) return
@@ -985,6 +1050,7 @@ export class MapLayerManager {
     entry.toolbar?.destroy()
     entry.selectionCard?.destroy()
     entry.legend?.destroy()
+    entry.debug?.destroy()
     entry.overlay.detach()
     this.entries.delete(canvasPath)
   }

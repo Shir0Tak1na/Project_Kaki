@@ -14530,6 +14530,65 @@ console.log('\n场景 58：浮窗「上一步：<label>」—— 撤销时看得
   plugin.onunload()
 }
 
+// ---------------------------------------------- 场景 59：调试浮层（F3 式只读面板）
+/**
+ * T3-b：命令 `toggle-debug-overlay` 默认关；开时右下角出现只读面板，关时**节点真的被移除**。
+ *
+ * 验收（逐条可判伪）：
+ * 1. 默认关 → DOM 里没有 `.fc-debug-overlay`；
+ * 2. 打开 → 节点出现，且数字来自渲染管线（帧图元 / placement / 投影行都非空）；
+ * 3. 选中变化 → 面板上的「选中格」跟着变（证明它订阅了状态变化，不是一次性快照）；
+ * 4. 再关 → 节点消失（`document.querySelector` 找不到，不是 display:none）。
+ *
+ * 破坏性验证：把 `setDebugOverlayEnabled(false)` 里的 `root.remove()` 换成 `root.style.display='none'`
+ * ⇒ 第 4 条变红。
+ */
+console.log('\n场景 59：调试浮层 —— 默认关、开时出现、关时节点移除')
+{
+  const canvas = makeCanvas()
+  const app = makeApp(canvas)
+  const plugin = await loadPlugin(app)
+  const store = plugin.getStore()
+  const layers = plugin.getLayerManager()
+  const canvasPath = 'Maps/World.canvas'
+  const tick = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms))
+  await store.createMap({ name: 'World', folder: 'Maps', canvasPath })
+  runCommand(plugin, 'toggle-map-layer')
+  await tick(90)
+
+  const editor = layers.getActiveEditor()
+  const document_ = layers.getDocument(canvasPath)
+  document_.terrain['0_0'] = { t: 'forest' }
+  document_.terrain['1_0'] = { t: 'water' }
+  layers.redrawAll()
+  await tick(60)
+
+  const wrapper = canvas.wrapperEl
+  const panels = () => collectByClass(wrapper, 'fc-debug-overlay')
+  check('默认关：DOM 里没有调试浮层节点', panels().length === 0)
+
+  runCommand(plugin, 'toggle-debug-overlay')
+  const opened = panels()[0]
+  check(
+    '打开后节点出现，且六行内容都是渲染管线算出来的（不是占位）',
+    opened !== undefined &&
+      collectByClass(opened, 'fc-debug-line').length === 6 &&
+      String(collectByClass(opened, 'fc-debug-line')[4]?.textContent).includes('文档：地形 2') &&
+      String(collectByClass(opened, 'fc-debug-line')[5]?.textContent).includes('投影：'),
+    JSON.stringify(collectByClass(opened, 'fc-debug-line').map((line) => line.textContent)),
+  )
+
+  editor.setCellSelection(['0_0', '1_0'])
+  const lineOf = (keyword) =>
+    collectByClass(panels()[0], 'fc-debug-line').find((line) => String(line.textContent).startsWith(keyword))
+  check('选中变化后「选中格」跟着更新（面板订阅状态，不是一次性快照）', String(lineOf('选中格')?.textContent) === '选中格：2', String(lineOf('选中格')?.textContent))
+
+  runCommand(plugin, 'toggle-debug-overlay')
+  check('再执行一次命令：节点真的被移除（不是 display:none）', panels().length === 0)
+
+  plugin.onunload()
+}
+
 // ---------------------------------------------- 文档基线自检（防止基线漂移）
   /**
    * 文档里写着"本次冒烟有多少条断言"，这里让它自己对一次账。
