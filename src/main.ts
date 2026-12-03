@@ -456,6 +456,8 @@ export default class ProjectKakiPlugin extends Plugin {
   private buildActions(): PluginAction[] {
     const activeEditor = (): MapEditor | null => this.layers?.getActiveEditor() ?? null
     const hasLayer = (): boolean => activeEditor() !== null
+    const hasSelection = (): boolean => (activeEditor()?.getCellSelection().length ?? 0) > 0
+    const hasStamp = (): boolean => (activeEditor()?.stampClipboardSize() ?? 0) > 0
 
     return [
       {
@@ -531,6 +533,94 @@ export default class ProjectKakiPlugin extends Plugin {
           return count === 0 ? '当前没有选中格（可以先框选一片，再在这里筛）' : `当前选中 ${count} 格`
         },
         run: () => this.openSelectionFilterModal(),
+      },
+      {
+        // 选区图章（PLAN §3 P2 第 4 项）：把选中的格子复制进**内存剪贴板**，到别处粘贴。
+        // 剪贴板不落盘、不进 `.map.md`、不碰设置（重启即失）；复制本身不改地图 ⇒ 不进历史。
+        id: 'copy-map-selection',
+        name: '复制选区（图章）',
+        icon: 'copy',
+        group: 'edit',
+        available: hasSelection,
+        // 用户口径：没有选区时这条命令**不出现**在命令面板（不是灰掉）
+        visible: hasSelection,
+        describe: () => {
+          const count = activeEditor()?.getCellSelection().length ?? 0
+          return count === 0 ? '当前没有选中格（先框选一片）' : `把选中的 ${count} 格复制进剪贴板（不写盘、不进历史）`
+        },
+        run: () => {
+          const editor = activeEditor()
+          if (!editor) {
+            new Notice('当前 Canvas 未启用地图层。', NOTICE_MAX_MS)
+            return
+          }
+          const copied = editor.copySelectionAsStamp()
+          new Notice(copied > 0 ? `已复制 ${copied} 格（图章）` : '当前选区里没有可复制的格。', NOTICE_MAX_MS)
+        },
+      },
+      {
+        // 粘贴的**目标锚点 = 当前选区的第一格**（与 `stampOffsetTo` 同一个口径）：
+        // 先选一格"贴到哪里"，再按粘贴。一次粘贴 = 一条历史，Ctrl+Z 一次全部回退。
+        id: 'paste-map-selection',
+        name: '粘贴选区（图章）',
+        icon: 'clipboard-paste',
+        group: 'edit',
+        available: () => hasSelection() && hasStamp(),
+        visible: () => hasSelection() && hasStamp(),
+        describe: () => {
+          const editor = activeEditor()
+          if (!editor) return '需要先启用地图层'
+          const size = editor.stampClipboardSize()
+          if (size === 0) return '剪贴板是空的（先复制一片选区）'
+          if (editor.getCellSelection().length === 0) return `剪贴板里有 ${size} 格；先选一格作为粘贴位置`
+          return `把剪贴板里的 ${size} 格贴到当前选区锚点`
+        },
+        run: () => {
+          const editor = activeEditor()
+          if (!editor) {
+            new Notice('当前 Canvas 未启用地图层。', NOTICE_MAX_MS)
+            return
+          }
+          const result = editor.pasteStampSelection()
+          if (result === null) {
+            new Notice('需要先复制一片选区，并选好粘贴的目标格。', NOTICE_MAX_MS)
+            return
+          }
+          if (result.pasted === 0) {
+            new Notice('目标处已经和剪贴板一致，没有改动。', NOTICE_MAX_MS)
+            return
+          }
+          const covered = result.covered > 0 ? `（覆盖 ${result.covered} 格）` : ''
+          new Notice(`已粘贴 ${result.pasted} 格${covered}（Ctrl/Cmd+Z 可撤销）`, NOTICE_MAX_MS)
+        },
+      },
+      {
+        // 旋转绕**选区自身质心**（不是世界原点）；原位置搬空、压到未选中的格允许覆盖。
+        // 连续 6 次回到原位：第 6 次是恒等变换 ⇒ 不产生历史（用户口径的"没有变化就不进历史"）。
+        id: 'rotate-map-selection-cw',
+        name: '旋转选区顺时针 60°',
+        icon: 'rotate-cw',
+        group: 'edit',
+        available: hasSelection,
+        visible: hasSelection,
+        describe: () => {
+          const count = activeEditor()?.getCellSelection().length ?? 0
+          return count === 0 ? '当前没有选中格（先框选一片）' : `把选中的 ${count} 格绕自身质心顺时针转 60°`
+        },
+        run: () => this.rotateSelectionNotice(1),
+      },
+      {
+        id: 'rotate-map-selection-ccw',
+        name: '旋转选区逆时针 60°',
+        icon: 'rotate-ccw',
+        group: 'edit',
+        available: hasSelection,
+        visible: hasSelection,
+        describe: () => {
+          const count = activeEditor()?.getCellSelection().length ?? 0
+          return count === 0 ? '当前没有选中格（先框选一片）' : `把选中的 ${count} 格绕自身质心逆时针转 60°`
+        },
+        run: () => this.rotateSelectionNotice(5),
       },
       {
         id: 'toggle-edit-mode',
@@ -715,6 +805,9 @@ export default class ProjectKakiPlugin extends Plugin {
         ...(action.icon ? { icon: action.icon as never } : {}),
         checkCallback: (checking: boolean) => {
           if (action.devOnly === true && !this.pluginSettings.developerMode) return false
+          // `visible` 决定"命令面板里出不出现"（不是灰掉）：没有选区 / 没有剪贴板时，
+          // 复制粘贴旋转这些命令连"点了报错"的价值都没有。
+          if (action.visible !== undefined && !action.visible()) return false
           if (!checking) void action.run()
           return true
         },
@@ -2784,6 +2877,26 @@ export default class ProjectKakiPlugin extends Plugin {
    * 对话框**不自动关闭**：用户通常要连着按几次（先"替换"、再"并入"、再"连通扩展"），
    * 每按一次就刷新一次"当前选择 N 格"，效果当场可见。
    */
+  /** 旋转选区的共同出口（两条命令只差方向）—— Notice 要把"覆盖了几格"说清楚 */
+  private rotateSelectionNotice(times: 1 | 5): void {
+    const editor = this.layers?.getActiveEditor() ?? null
+    if (!editor) {
+      new Notice('当前 Canvas 未启用地图层。', NOTICE_MAX_MS)
+      return
+    }
+    const result = editor.rotateCellSelection(times)
+    if (result === null) {
+      new Notice('当前没有选中格。', NOTICE_MAX_MS)
+      return
+    }
+    if (!result.changed) {
+      new Notice('选区没有变化（旋转 6 次回到原位），没有写入历史。', NOTICE_MAX_MS)
+      return
+    }
+    const covered = result.covered > 0 ? `（覆盖 ${result.covered} 格）` : ''
+    new Notice(`已旋转 ${result.rotated} 格${covered}（Ctrl/Cmd+Z 可撤销）`, NOTICE_MAX_MS)
+  }
+
   openSelectionFilterModal(): void {
     const editor = this.layers?.getActiveEditor() ?? null
     if (!editor) {

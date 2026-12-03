@@ -517,8 +517,13 @@ function isStorableTerrainId(value: unknown): value is string {
   return !/[\s\u0000-\u001f\u007f]/.test(value)
 }
 
-/** 格上"我们认识"的键：其余一律进 `extra` 原样保留（见 `TerrainCell.extra`） */
-const KNOWN_CELL_KEYS = new Set(['t', 'f', 'c', 'temp', 'depth', 'biome', 'extra'])
+/**
+ * 格上"我们认识"的键：其余一律进 `extra` 原样保留（见 `TerrainCell.extra`）。
+ *
+ * 导出给选区图章（复制 / 粘贴 / 旋转）：粘贴是"整格替换认识的字段、保留目标格的未知键"，
+ * 两边都用这一份键表判断"哪些算认识"，避免两处各写一份而漂移。
+ */
+export const KNOWN_CELL_KEYS = new Set(['t', 'f', 'c', 'temp', 'depth', 'biome', 'extra'])
 
 // 这里曾经有 `TEMP_RANGE` / `DEPTH_RANGE`（-100~100 / -12000~12000）—— **已删除**（2026-09-28）。
 // 它们只被侧栏检查器拿去**拒绝**超范围的输入，而那是设计上不存在的限制：

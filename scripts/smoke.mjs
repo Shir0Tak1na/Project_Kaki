@@ -14213,6 +14213,136 @@ console.log('\n场景 55：多画布 —— 顶部状态行只说"活动这张�
   plugin.onunload()
 }
 
+// ---------------------------------------------- 场景 56：选区图章（复制 / 粘贴 / 旋转 60°）
+/**
+ * PLAN §3 P2 第 4 项。盯的是"一次操作 = 一条历史"与两条容易出错的边界：
+ * - 粘贴是**整格替换认识的字段**，但目标格原有的未知键必须留下（§5.11）；
+ * - 旋转是**搬走**（原位置清空），不是"原地再画一份"；连转 6 次回到原位，第 6 次不进历史。
+ *
+ * 破坏性验证：
+ * - 把 `stampCellOnto` 里的"保留目标格 extra"删掉 ⇒ 未知键那条变红；
+ * - 把旋转的"源格清空"循环删掉 ⇒ "原位置搬走"那条变红。
+ */
+console.log('\n场景 56：选区图章 —— 复制 / 粘贴 / 旋转 60°')
+{
+  const canvas = makeCanvas()
+  const app = makeApp(canvas)
+  const plugin = await loadPlugin(app)
+  const store = plugin.getStore()
+  const layers = plugin.getLayerManager()
+  const canvasPath = 'Maps/World.canvas'
+  const tick = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms))
+  await store.createMap({ name: 'World', folder: 'Maps', canvasPath })
+  runCommand(plugin, 'toggle-map-layer')
+  await tick(90)
+
+  const editor = layers.getActiveEditor()
+  const document_ = layers.getDocument(canvasPath)
+  const terrain = document_.terrain
+  // 源：三格不同数据（地形 / 温度 / 深度 / 颜色 / 未知键各出现一次）
+  terrain['0_0'] = { t: 'forest', temp: 12, biome: 'custom:a' }
+  terrain['1_0'] = { t: 'water', depth: -5 }
+  terrain['0_1'] = { t: 'mountain', c: '#884422', extra: { srcUnknown: 'x' } }
+  // 目标：已经有一格地形 + 一个未知键（粘贴后必须保留）
+  terrain['5_0'] = { t: 'desert', temp: 30, extra: { keep: 'yes' } }
+
+  const copyCommand = plugin.commands.find((command) => command.id === 'copy-map-selection')
+  editor.setCellSelection([])
+  check('没有选区时复制命令不出现在命令面板（不是灰的）', copyCommand.checkCallback(true) === false)
+  editor.setCellSelection(['0_0', '1_0', '0_1'])
+  check('有选区时复制命令出现', copyCommand.checkCallback(true) === true)
+
+  runCommand(plugin, 'copy-map-selection')
+  check('复制本身不写地图、不进历史', editor.getStatus().undo === 0 && terrain['0_0'].t === 'forest')
+
+  editor.setCellSelection(['5_0'])
+  runCommand(plugin, 'paste-map-selection')
+  check(
+    '粘贴：锚点格整格换成源格数据（地形 / 温度 / 群系）',
+    terrain['5_0'].t === 'forest' && terrain['5_0'].temp === 12 && terrain['5_0'].biome === 'custom:a',
+    JSON.stringify(terrain['5_0']),
+  )
+  check('粘贴：相对偏移的第二格', terrain['6_0']?.t === 'water' && terrain['6_0']?.depth === -5, JSON.stringify(terrain['6_0']))
+  check('粘贴：相对偏移的第三格', terrain['5_1']?.t === 'mountain' && terrain['5_1']?.c === '#884422', JSON.stringify(terrain['5_1']))
+  check('粘贴：目标格原有的未知键保留（§5.11）', terrain['5_0'].extra?.keep === 'yes', JSON.stringify(terrain['5_0'].extra))
+  check('粘贴：源格的未知键不跨格搬运', terrain['5_0'].extra?.srcUnknown === undefined)
+  check(
+    '一次粘贴 = 一条历史，标签可读',
+    editor.getStatus().undo === 1 && editor.getUndoLabel() === '粘贴 3 格',
+    `undo=${editor.getStatus().undo} / label=${String(editor.getUndoLabel())}`,
+  )
+
+  runCommand(plugin, 'undo-map-edit')
+  check(
+    '一次撤销把本次粘贴全部退回（目标格回到粘贴前）',
+    terrain['5_0']?.t === 'desert' &&
+      terrain['5_0']?.temp === 30 &&
+      terrain['5_0']?.extra?.keep === 'yes' &&
+      terrain['6_0'] === undefined &&
+      terrain['5_1'] === undefined,
+    JSON.stringify(terrain['5_0']),
+  )
+
+  // 剪贴板仍在内存里：能反复贴到别处
+  editor.setCellSelection(['8_0'])
+  runCommand(plugin, 'paste-map-selection')
+  check('同一份剪贴板可以再贴一次（两处都有）', terrain['8_0']?.t === 'forest' && terrain['9_0']?.t === 'water')
+  runCommand(plugin, 'undo-map-edit')
+  check('再贴的那次也能一次撤销', terrain['8_0'] === undefined && terrain['9_0'] === undefined)
+
+  // 旋转：L 形 4 格（与单测同形，换一组坐标验证"搬走"语义）
+  const shapeKeys = ['10_0', '11_0', '12_0', '10_1']
+  terrain['10_0'] = { t: 'forest' }
+  terrain['11_0'] = { t: 'water' }
+  terrain['12_0'] = { t: 'mountain' }
+  terrain['10_1'] = { t: 'desert' }
+  const snapshot = JSON.stringify(shapeKeys.map((key) => terrain[key] ?? null))
+  editor.setCellSelection(shapeKeys)
+  const undoBeforeRotate = editor.getStatus().undo
+  runCommand(plugin, 'rotate-map-selection-cw')
+  check(
+    '旋转改了形状（不是每格原地转）',
+    editor.getCellSelection().length === 4 &&
+      JSON.stringify(editor.getCellSelection()) !== JSON.stringify(['10_0', '10_1', '11_0', '12_0']),
+    JSON.stringify(editor.getCellSelection()),
+  )
+  check(
+    '旋转是"搬走"：原选区至少空出一格',
+    shapeKeys.filter((key) => terrain[key] !== undefined).length < 4,
+    shapeKeys.map((key) => (terrain[key] === undefined ? '-' : terrain[key].t)).join(','),
+  )
+  check(
+    '旋转 = 一条历史，标签可读',
+    editor.getStatus().undo === undoBeforeRotate + 1 && editor.getUndoLabel() === '旋转选区 60°',
+    `undo=${editor.getStatus().undo} / label=${String(editor.getUndoLabel())}`,
+  )
+
+  for (let step = 0; step < 5; step += 1) runCommand(plugin, 'rotate-map-selection-cw')
+  check(
+    '连转 6 次回到原位（形状与原数据都对）',
+    JSON.stringify(shapeKeys.map((key) => terrain[key] ?? null)) === snapshot,
+    shapeKeys.map((key) => (terrain[key] === undefined ? '-' : terrain[key].t)).join(','),
+  )
+  check(
+    '6 次都是真实变化 ⇒ 6 条历史（每次都能单独撤销）',
+    editor.getStatus().undo === undoBeforeRotate + 6,
+    `undo=${editor.getStatus().undo}（应为 ${undoBeforeRotate + 6}）`,
+  )
+
+  // "没有变化就不进历史"的守卫：单格绕自身转 60° 是恒等变换
+  terrain['20_0'] = { t: 'forest' }
+  editor.setCellSelection(['20_0'])
+  const undoBeforeIdentity = editor.getStatus().undo
+  runCommand(plugin, 'rotate-map-selection-cw')
+  check(
+    '旋转结果没有变化 ⇒ 不进历史（单格绕自身）',
+    editor.getStatus().undo === undoBeforeIdentity && terrain['20_0']?.t === 'forest',
+    `undo=${editor.getStatus().undo}（应保持 ${undoBeforeIdentity}）`,
+  )
+
+  plugin.onunload()
+}
+
 // ---------------------------------------------- 文档基线自检（防止基线漂移）
   /**
    * 文档里写着"本次冒烟有多少条断言"，这里让它自己对一次账。

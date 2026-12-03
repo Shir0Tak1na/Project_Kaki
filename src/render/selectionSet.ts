@@ -10,9 +10,9 @@
  * 于是这里的函数既不产生 op，也不碰 history。
  */
 
-import { cellKey, parseCellKey, type GridSpec, type Point } from '../core/hex.ts'
+import { cellKey, parseCellKey, rotateAxial60, type GridSpec, type Point } from '../core/hex.ts'
 import { AXIAL_NEIGHBORS } from '../core/hexEdges.ts'
-import type { MapDocument, TerrainCell } from '../data/mapDocument.ts'
+import { KNOWN_CELL_KEYS, type MapDocument, type TerrainCell } from '../data/mapDocument.ts'
 import { matchesGroup, type RuleGroup, type SelectionRuleContext } from './selectionRules.ts'
 import { iterateCells, visibleCellBounds } from './hexGrid.ts'
 import { DEFAULT_ELEVATION_CALIBRATION } from './elevationUnits.ts'
@@ -195,6 +195,164 @@ export function expandSelectionByTerrain(document: MapDocument, seeds: CellSelec
     }
   }
   return normalizeSelection([...result])
+}
+
+/* ------------------------------------------------ 选区图章：旋转 / 平移 / 复制粘贴 */
+
+/** 旋转后的一对映射：`from` 是原格键，`to` 是旋转后落在的格键 */
+export interface SelectionRotation {
+  from: string
+  to: string
+}
+
+/**
+ * 选区形状绕**选区自身质心**旋转 60° × `times`（负数按模）。
+ *
+ * 为什么是"质心最近的那一格"而不是精确质心：六边形格是离散的，精确质心通常落在格子之间；
+ * 绕一个**格子**旋转才能保证结果仍是整数格键、形状不变形。选"六边形距离质心最近的格"，
+ * 并列时按规范化顺序取第一格（可预测）。
+ *
+ * 这个旋转中心是**旋转不变**的：把整组格绕它转 60° 后，它仍然是离新质心最近的那一格，
+ * 因此连续调用 6 次会精确回到原选区（单测钉住）。
+ */
+export function rotateSelectionWithSources(selection: CellSelection, times: number): SelectionRotation[] {
+  const turns = ((Math.trunc(times) % 6) + 6) % 6
+  const cells: Array<{ key: string; q: number; r: number }> = []
+  for (const key of normalizeSelection(selection)) {
+    const axial = parseCellKey(key)
+    if (axial === null) continue
+    cells.push({ key, q: axial.q, r: axial.r })
+  }
+  if (cells.length === 0) return []
+  if (turns === 0) return cells.map((cell) => ({ from: cell.key, to: cell.key }))
+
+  let sumQ = 0
+  let sumR = 0
+  for (const cell of cells) {
+    sumQ += cell.q
+    sumR += cell.r
+  }
+  const averageQ = sumQ / cells.length
+  const averageR = sumR / cells.length
+  const averageS = -averageQ - averageR
+
+  // 质心最近的一格（六边形距离）；严格小于 ⇒ 并列时保留规范化顺序里的第一格
+  let pivot = cells[0]!
+  let best = Number.POSITIVE_INFINITY
+  for (const cell of cells) {
+    const s = -cell.q - cell.r
+    const distance = (Math.abs(cell.q - averageQ) + Math.abs(cell.r - averageR) + Math.abs(s - averageS)) / 2
+    if (distance < best) {
+      best = distance
+      pivot = cell
+    }
+  }
+
+  return cells.map((cell) => {
+    const rotated = rotateAxial60(cell.q - pivot.q, cell.r - pivot.r, turns)
+    return { from: cell.key, to: cellKey(pivot.q + rotated.q, pivot.r + rotated.r) }
+  })
+}
+
+/** 把选区旋转 60° × `times`，返回**规范化后**的新选区（形状不变，位置绕质心转） */
+export function rotateSelection(selection: CellSelection, times: number): CellSelection {
+  return normalizeSelection(rotateSelectionWithSources(selection, times).map((pair) => pair.to))
+}
+
+/** 整体平移选区（格键层面；拖动过的选区仍是合法的 `q_r` 集合） */
+export function translateSelection(selection: CellSelection, dq: number, dr: number): CellSelection {
+  const keys: string[] = []
+  for (const key of selection) {
+    const axial = parseCellKey(key)
+    if (axial === null) continue
+    keys.push(cellKey(axial.q + dq, axial.r + dr))
+  }
+  return normalizeSelection(keys)
+}
+
+/**
+ * 图章粘贴的平移量：把**选区锚点**挪到 `target`。
+ *
+ * 锚点 = 规范化顺序里的第一格（先 r 后 q）—— 与 `normalizeSelection` / 粘贴实现的锚点
+ * 是同一个选择，避免"预览算出来的偏移"与"真的贴下去的位置"差一格。
+ */
+export function stampOffsetTo(selection: CellSelection, target: string): { dq: number; dr: number } | null {
+  const anchor = parseCellKey(normalizeSelection(selection)[0] ?? '')
+  const to = parseCellKey(target)
+  if (anchor === null || to === null) return null
+  return { dq: to.q - anchor.q, dr: to.r - anchor.r }
+}
+
+/** 剪贴板里的一格：相对锚点的偏移 + 整格数据（已与文档脱钩的浅拷贝） */
+export interface StampCell {
+  dq: number
+  dr: number
+  cell: TerrainCell
+}
+
+/** 格的浅拷贝：`extra` 也复制一层，避免剪贴板 / 历史快照共享同一个对象 */
+export function cloneTerrainCell(cell: TerrainCell): TerrainCell {
+  return { ...cell, ...(cell.extra === undefined ? {} : { extra: { ...cell.extra } }) }
+}
+
+/**
+ * 把选区里的格拍成剪贴板（相对锚点的偏移）。
+ *
+ * 只收**地图里真实存在**的格（与框选 / 统计同一条口径）；一格都没有时返回 `null`。
+ */
+export function buildStampClipboard(document: MapDocument, selection: CellSelection): StampCell[] | null {
+  const normalized = normalizeSelection(selection)
+  const anchor = parseCellKey(normalized[0] ?? '')
+  if (anchor === null) return null
+  const cells: StampCell[] = []
+  for (const key of normalized) {
+    const axial = parseCellKey(key)
+    const cell = document.terrain[key]
+    if (axial === null || cell === undefined) continue
+    cells.push({ dq: axial.q - anchor.q, dr: axial.r - anchor.r, cell: cloneTerrainCell(cell) })
+  }
+  return cells.length === 0 ? null : cells
+}
+
+/** 把剪贴板按 `target` 锚点摆到地图上（只算位置，不碰文档） */
+export function stampPlacements(clipboard: readonly StampCell[], target: string): Array<{ key: string; cell: TerrainCell }> | null {
+  const anchor = parseCellKey(target)
+  if (anchor === null) return null
+  return clipboard.map((stamp) => ({
+    key: cellKey(anchor.q + stamp.dq, anchor.r + stamp.dr),
+    cell: stamp.cell,
+  }))
+}
+
+/**
+ * **粘贴一格**：把模板里"认识的字段"整套写过去（`t / f / c / temp / depth / biome`），
+ * 同时**保留目标格自己原有的未知键**（§5.11）。
+ *
+ * 为什么不是 `{ ...existing, ...template }`：那样模板没有的字段（例如 `temp`）会留着目标格的旧值，
+ * 结果既不是源格也不是目标格；而"整格替换"正是复制粘贴的直觉。
+ * 为什么不是 `{ ...template }`：那会把目标格的未知键（可能来自更新版本 / 别的插件）一并抹掉。
+ *
+ * 模板里的未知键**不复制**：它们属于源格所在的那份数据，跨格搬运的语义没有定义；
+ * 保留"目标格自己原有的"才是 §5.11 的承诺。
+ */
+export function stampCellOnto(template: TerrainCell, existing: TerrainCell | undefined): TerrainCell {
+  const out: TerrainCell = {}
+  if (existing?.extra !== undefined) {
+    const kept: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(existing.extra)) {
+      // 坏掉的 `t` / `temp` 等也被解析层收在 `extra` 里：它们属于"认识的字段"，整格替换时不该留下
+      if (KNOWN_CELL_KEYS.has(key)) continue
+      kept[key] = value
+    }
+    if (Object.keys(kept).length > 0) out.extra = kept
+  }
+  if (template.t !== undefined) out.t = template.t
+  if (template.f !== undefined) out.f = template.f
+  if (template.c !== undefined) out.c = template.c
+  if (template.temp !== undefined) out.temp = template.temp
+  if (template.depth !== undefined) out.depth = template.depth
+  if (template.biome !== undefined) out.biome = template.biome
+  return out
 }
 
 /* ------------------------------------------------------------------ 统计（选择信息卡） */

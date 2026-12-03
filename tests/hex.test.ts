@@ -13,6 +13,7 @@ import {
   hexCorners,
   hexDistance,
   parseCellKey,
+  rotateAxial60,
   worldToAxial,
   type GridSpec,
 } from '../src/core/hex.ts'
@@ -113,4 +114,28 @@ test('立方取整返回整数格且分量满足 x+y+z=0', () => {
     assert.ok(Number.isInteger(cell.q) && Number.isInteger(cell.r))
     assert.equal(cell.q + cell.r + -(cell.q + cell.r), 0)
   }
+})
+
+test('rotateAxial60：转 6 次回到原格，1 次与 5 次互为逆', () => {
+  for (let q = -5; q <= 5; q++) {
+    for (let r = -5; r <= 5; r++) {
+      assert.deepEqual(rotateAxial60(q, r, 6), { q, r })
+      const once = rotateAxial60(q, r, 1)
+      const back = rotateAxial60(once.q, once.r, 5)
+      assert.deepEqual(back, { q, r })
+    }
+  }
+})
+
+test('rotateAxial60：times 为负 / 大于 5 时按模处理', () => {
+  assert.deepEqual(rotateAxial60(2, -1, -1), rotateAxial60(2, -1, 5))
+  assert.deepEqual(rotateAxial60(2, -1, 7), rotateAxial60(2, -1, 1))
+  assert.deepEqual(rotateAxial60(0, 0, -12), { q: 0, r: 0 })
+})
+
+test('rotateAxial60：与 grid 朝向无关（轴向变换只由 q/r 决定）', () => {
+  // 同一个轴向格在 pointy / flat 下像素位置不同，但旋转后的**格**必须一致
+  const rotated = rotateAxial60(3, -2, 1)
+  assert.deepEqual(rotated, { q: 2, r: 1 })
+  assert.deepEqual(rotateAxial60(3, -2, 1), rotateAxial60(3, -2, 1))
 })

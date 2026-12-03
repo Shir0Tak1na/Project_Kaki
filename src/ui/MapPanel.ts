@@ -86,6 +86,13 @@ export interface PluginAction {
   panelHidden?: boolean
   /** 现在是否可以执行（面板据此禁用按钮） */
   available?: () => boolean
+  /**
+   * 命令面板里是否**出现**（不是灰掉）。
+   *
+   * 用户口径：没有选区 / 没有剪贴板时，"复制 / 粘贴 / 旋转"这些命令不该占着命令面板 ——
+   * 它们连"点了报错"的价值都没有（用户还没有要复制的东西）。返回 false 时 Obsidian 直接隐藏。
+   */
+  visible?: () => boolean
   /** 悬停提示里的状态说明 */
   describe?: () => string
   run: () => void | Promise<void>

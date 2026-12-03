@@ -90,6 +90,28 @@ export function normalizeZero(n: number): number {
   return n === 0 ? 0 : n
 }
 
+/**
+ * 轴向坐标绕原点**顺时针旋转 60°**，`times` 次（0..5，负数按模处理）。
+ *
+ * 变换是 `(q, r) → (-r, q + r)`。它**只在轴向坐标上定义，与 grid 朝向无关** ——
+ * pointy / flat 只改变"轴向 → 像素"的映射，旋转本身是格与格之间的关系；
+ * 用像素坐标算会随朝向得到两套结果（旋转的格集合不一致）。
+ *
+ * 6 次回到原格；1 次与 5 次互为逆。
+ */
+export function rotateAxial60(q: number, r: number, times: number): Axial {
+  const turns = ((Math.trunc(times) % 6) + 6) % 6
+  let x = q
+  let y = r
+  for (let index = 0; index < turns; index += 1) {
+    const nextQ = -y
+    const nextR = x + y
+    x = nextQ
+    y = nextR
+  }
+  return { q: normalizeZero(x), r: normalizeZero(y) }
+}
+
 /** 地图数据里的地形键格式：`${q}_${r}`（与 Hex Cartographer 的 hexes 键格式一致） */
 export function cellKey(q: number, r: number): string {
   return `${q}_${r}`

@@ -20,6 +20,7 @@ import { DEFAULT_OVERLAY_STYLES } from '../src/render/overlayFields.ts'
 import {
   addToSelection,
   applyRuleToSelection,
+  buildStampClipboard,
   compareCellKeys,
   describeCellDetails,
   expandSelectionByTerrain,
@@ -27,7 +28,13 @@ import {
   normalizeSelection,
   removeFromSelection,
   replaceSelection,
+  rotateSelection,
+  rotateSelectionWithSources,
+  stampCellOnto,
+  stampOffsetTo,
+  stampPlacements,
   summarizeSelection,
+  translateSelection,
 } from '../src/render/selectionSet.ts'
 import { emptyRuleGroup, type RuleGroup } from '../src/render/selectionRules.ts'
 import { SELECTION_TEXT } from '../src/ui/strings.ts'
@@ -152,6 +159,80 @@ test('统计：格数 / 坐标范围 / 地形种类 / 众数与平均数 / 兜�
   assert.equal(empty.range, null)
   assert.deepEqual(empty.terrains, [])
   assert.deepEqual(empty.biomes, [])
+})
+
+test('选区旋转：形状真的转了、不重不漏、连转 6 次回到原选区', () => {
+  const lShape = ['0_0', '1_0', '2_0', '0_1']
+  const once = rotateSelection(lShape, 1)
+  assert.equal(once.length, 4)
+  assert.notDeepEqual(once, normalizeSelection(lShape), '绕质心转，不是每格原地不动')
+
+  // 旋转映射是一一对应的（两格不许落到同一格）
+  const pairs = rotateSelectionWithSources(lShape, 1)
+  assert.equal(pairs.length, 4)
+  assert.equal(new Set(pairs.map((pair) => pair.to)).size, 4)
+  assert.deepEqual(once, normalizeSelection(pairs.map((pair) => pair.to)))
+
+  let current: readonly string[] = lShape
+  for (let step = 0; step < 6; step += 1) current = rotateSelection(current, 1)
+  assert.deepEqual(current, normalizeSelection(lShape), '6 次 = 恒等变换')
+
+  // 顺时针 1 次与逆时针 1 次（times = 5）互为逆
+  assert.deepEqual(rotateSelection(rotateSelection(lShape, 1), 5), normalizeSelection(lShape))
+})
+
+test('选区平移 / 图章锚点：锚点是规范化顺序里的第一格', () => {
+  assert.deepEqual(translateSelection(['0_0', '1_0'], 2, -1), ['2_-1', '3_-1'])
+  assert.deepEqual(stampOffsetTo(['0_0', '1_0'], '5_2'), { dq: 5, dr: 2 })
+  // 锚点跟着规范化走：传入顺序不影响结果
+  assert.deepEqual(stampOffsetTo(['1_0', '0_0'], '5_2'), { dq: 5, dr: 2 })
+  assert.equal(stampOffsetTo([], '5_2'), null)
+  assert.equal(stampOffsetTo(['bad'], '5_2'), null)
+})
+
+test('图章剪贴板：只收真实存在的格、与文档脱钩（改剪贴板不会改地图）', () => {
+  const document = makeDocument()
+  const clipboard = buildStampClipboard(document, ['0_0', '1_0', '9_9'])
+  assert.ok(clipboard !== null)
+  assert.deepEqual(
+    clipboard.map((stamp) => [stamp.dq, stamp.dr]),
+    [
+      [0, 0],
+      [1, 0],
+    ],
+  )
+  clipboard[0]!.cell.t = 'desert'
+  assert.equal(document.terrain['0_0']!.t, 'forest', '剪贴板是拷贝，不是文档里的同一个对象')
+  assert.equal(buildStampClipboard(document, ['9_9']), null)
+})
+
+test('图章粘贴：整格替换认识的字段，保留目标格原有的未知键（§5.11）', () => {
+  const source = { t: 'forest', temp: 12, biome: 'custom:a', extra: { srcOnly: 1 } }
+  const target = { t: 'desert', temp: 99, depth: 5, extra: { keep: 'yes', t: '坏掉的地形值' } }
+  const merged = stampCellOnto(source, target)
+  assert.deepEqual(merged, {
+    t: 'forest',
+    temp: 12,
+    biome: 'custom:a',
+    extra: { keep: 'yes' },
+  })
+  // 模板没有的字段（depth）不会留着目标格的旧值 —— "整格替换"而不是"合并"
+  assert.equal(Object.hasOwn(merged, 'depth'), false)
+  // 模板的未知键不跨格搬运；没有目标格时就是模板的已知字段
+  assert.deepEqual(stampCellOnto({ t: 'water' }, undefined), { t: 'water' })
+})
+
+test('图章落点：按目标锚点平移，只产生剪贴板里有的格', () => {
+  const document = makeDocument()
+  const clipboard = buildStampClipboard(document, ['0_0', '1_0'])!
+  const placements = stampPlacements(clipboard, '5_2')
+  assert.ok(placements !== null)
+  assert.deepEqual(
+    placements.map((item) => item.key),
+    ['5_2', '6_2'],
+  )
+  assert.equal(placements.length, clipboard.length)
+  assert.equal(stampPlacements(clipboard, 'bad'), null)
 })
 
 test('单格详情：没有的字段写"未填"（不猜 0），读数与图例同源（跟随展示单位）', () => {

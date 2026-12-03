@@ -36,7 +36,7 @@ import type {
   TerrainCell,
   TerrainId,
 } from '../data/mapDocument.ts'
-import { MAP_DOCUMENT_VERSION } from '../data/mapDocument.ts'
+import { MAP_DOCUMENT_VERSION, cellsEqual } from '../data/mapDocument.ts'
 import type { MapDefinitions } from '../data/mapDocument.ts'
 import { cellsAlongSegment } from './brushPath.ts'
 import { brushCellValue, type BrushOp } from './brushValue.ts'
@@ -64,16 +64,22 @@ import {
 import {
   applyRuleToSelection,
   applySelectionOperation,
+  buildStampClipboard,
   cellsInRect,
+  cloneTerrainCell,
   expandSelectionByTerrain as expandByTerrain,
   intersectSelection,
   normalizeSelection,
+  rotateSelectionWithSources,
   sameCellSelection,
+  stampCellOnto,
+  stampPlacements,
   summarizeSelection,
   type CellSelection,
   type RuleApplyMode,
   type SelectionOperation,
   type SelectionSummary,
+  type StampCell,
 } from '../render/selectionSet.ts'
 import { matchesGroup, type RuleGroup, type SelectionRuleContext } from '../render/selectionRules.ts'
 import { isNumericField, OVERLAY_FIELDS, type FieldId } from '../render/overlayFields.ts'
@@ -468,6 +474,13 @@ export class MapEditor {
    * **按 key 保留**选择）——所以它只活在这里，不产生 op，也不碰 history。
    */
   private cellSelection: CellSelection = []
+  /**
+   * **选区图章**的剪贴板：内存态，不落盘、不进 `.map.md`、不碰设置，重启即失。
+   *
+   * 存的是"相对锚点的偏移 + 整格数据的浅拷贝"——不存格键，于是粘贴到任何位置都只是加偏移；
+   * 也不存文档引用，撤销 / 重载后剪贴板仍然可用（它是"我复制下来的东西"，不是选择的一部分）。
+   */
+  private stampClipboard: StampCell[] | null = null
   /** 选择模式下左键拖动是矩形框选还是笔迹框选（默认矩形） */
   selectionMode: SelectionMode = 'rect'
   /** 进行中的框选手势（矩形起点 / 笔迹上一点 / 按下时的原选择 / 修饰键决定的集合运算） */
@@ -974,6 +987,135 @@ export class MapEditor {
     if (ops.length === 0) return 0
     this.commit(ops, value === null ? `清除 ${ops.length} 格的${fieldSpec.label}` : `整批设置 ${ops.length} 格的${fieldSpec.label}`)
     return ops.length
+  }
+
+  // ------------------------------------------------- 选区图章（复制 / 粘贴 / 旋转）
+
+  /** 剪贴板里有几格（命令的"能不能粘贴"与面板状态都用它） */
+  stampClipboardSize(): number {
+    return this.stampClipboard?.length ?? 0
+  }
+
+  /**
+   * 把当前选区复制进剪贴板（图章）。返回复制了几格，0 = 没复制。
+   *
+   * 剪贴板只活在编辑器内存里：不是选择、不进历史、不写盘。
+   */
+  copySelectionAsStamp(): number {
+    const document_ = this.options.getDocument()
+    if (!document_ || this.cellSelection.length === 0) return 0
+    const clipboard = buildStampClipboard(document_, this.cellSelection)
+    if (clipboard === null) return 0
+    this.stampClipboard = clipboard
+    this.options.onStateChanged?.()
+    return clipboard.length
+  }
+
+  /**
+   * 把剪贴板贴到**当前选区的锚点**（规范化后的第一格）。返回粘贴了几格、覆盖了几格。
+   *
+   * 三条口径：
+   * 1. **整格替换认识的字段**，但保留目标格原有的未知键（见 `stampCellOnto`，§5.11）；
+   * 2. 只写剪贴板里有的格 —— 不会在目标周围制造空格子；
+   * 3. 一次粘贴 = 一条历史（`commit` 一次调用），Ctrl+Z 一次全部回退。
+   */
+  pasteStampSelection(): { pasted: number; covered: number } | null {
+    const document_ = this.options.getDocument()
+    if (!document_ || this.cellSelection.length === 0 || this.stampClipboard === null) return null
+    const placements = stampPlacements(this.stampClipboard, this.cellSelection[0]!)
+    if (placements === null) return null
+
+    const ops: MapOp[] = []
+    let covered = 0
+    for (const placement of placements) {
+      const axial = parseCellKey(placement.key)
+      if (axial === null) continue
+      const previous = document_.terrain[placement.key]
+      const next = stampCellOnto(placement.cell, previous)
+      if (cellsEqual(previous ?? null, next)) continue
+      if (previous !== undefined) covered += 1
+      ops.push({
+        kind: 'setTerrain',
+        q: axial.q,
+        r: axial.r,
+        next,
+        previous: previous === undefined ? null : cloneTerrainCell(previous),
+      })
+    }
+    if (ops.length === 0) return { pasted: 0, covered: 0 }
+    this.commit(ops, `粘贴 ${ops.length} 格`)
+    return { pasted: ops.length, covered }
+  }
+
+  /**
+   * 把选区绕自身质心旋转 60° × `times`（`1` = 顺时针，`5` = 逆时针）。
+   *
+   * 移动语义：原选区里**没有落在新位置上**的格会被清空（否则"旋转"会变成"复制一份"）；
+   * 新位置若压到未选中的格，允许覆盖（与整批编辑同一条口径），返回值里报出覆盖格数。
+   *
+   * `times` 为 6 的倍数时是恒等变换 ⇒ **不产生 op、不进历史**（用户连按 6 次时的最后一步）。
+   */
+  rotateCellSelection(times: number): { rotated: number; covered: number; changed: boolean } | null {
+    const document_ = this.options.getDocument()
+    if (!document_ || this.cellSelection.length === 0) return null
+    const pairs = rotateSelectionWithSources(this.cellSelection, times)
+    if (pairs.length === 0) return null
+
+    const sources = new Set(this.cellSelection)
+    const targets = new Set(pairs.map((pair) => pair.to))
+    // 快照必须基于**旋转前**的文档：旋转可能互相交换内容（A→B 且 B→C），
+    // 边读边写会让后一格读到已经被改过的值。
+    const snapshot = new Map<string, TerrainCell | null>()
+    const capture = (key: string): void => {
+      if (snapshot.has(key)) return
+      const cell = document_.terrain[key]
+      snapshot.set(key, cell === undefined ? null : cloneTerrainCell(cell))
+    }
+    for (const pair of pairs) {
+      capture(pair.from)
+      capture(pair.to)
+    }
+
+    const ops: MapOp[] = []
+    let covered = 0
+    for (const pair of pairs) {
+      const axial = parseCellKey(pair.to)
+      if (axial === null) continue
+      const previous = snapshot.get(pair.to) ?? null
+      const template = snapshot.get(pair.from) ?? null
+      if (template === null) continue
+      const next = stampCellOnto(template, previous ?? undefined)
+      if (cellsEqual(previous, next)) continue
+      if (previous !== null && !sources.has(pair.to)) covered += 1
+      ops.push({
+        kind: 'setTerrain',
+        q: axial.q,
+        r: axial.r,
+        next,
+        previous: previous === null ? null : cloneTerrainCell(previous),
+      })
+    }
+    // 原选区里没被新位置接住的格：清空（旋转是"搬走"，不是"原地再画一份"）
+    for (const key of this.cellSelection) {
+      if (targets.has(key)) continue
+      const previous = snapshot.get(key) ?? null
+      if (previous === null) continue
+      const axial = parseCellKey(key)
+      if (axial === null) continue
+      ops.push({ kind: 'setTerrain', q: axial.q, r: axial.r, next: null, previous: cloneTerrainCell(previous) })
+    }
+    if (ops.length === 0) return { rotated: targets.size, covered: 0, changed: false }
+
+    const turns = ((Math.trunc(times) % 6) + 6) % 6
+    this.commit(ops, turns === 5 ? '旋转选区 -60°' : '旋转选区 60°')
+    // 选区跟着转，连按才是在"继续转这个形状"；选择不进历史，撤销后它停在新位置（既有口径）
+    this.setCellSelection([...targets])
+    return { rotated: targets.size, covered, changed: true }
+  }
+
+  /** 最近一条历史的标签（撤销面板 / 状态提示要能读懂"刚才做了什么"） */
+  getUndoLabel(): string | null {
+    return this.history.peekLabel()
   }
 
   /** 检查器要显示的那一条（找不到对象时返回 null，见 `describeSelection`） */
