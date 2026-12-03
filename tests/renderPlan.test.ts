@@ -163,3 +163,15 @@ test('字形图元类型覆盖绘制器支持的全部种类', () => {
     assert.ok(['polygon', 'circle', 'line', 'arc'].includes(kind), `未知图元：${kind}`)
   }
 })
+
+test('渲染计划原样透传 TerrainCell.f（旋转 / 镜像 / 变体位）', () => {
+  const doc = makeDocumentWithCells([[0, 0], [1, 0], [2, 0]], [])
+  doc.terrain['0_0'] = { t: 'forest', f: 1 }
+  doc.terrain['1_0'] = { t: 'forest', f: 3 }
+  // '2_0' 没有 f：应当是 0，而不是 undefined（绘制层拿它直接算位运算）
+  const plan = buildRenderPlan({ document: doc, projection, viewportRect: VIEWPORT, devicePixelRatio: DPR })!
+  const flagsOf = new Map(plan!.cells.map((cell) => [cell.q + '_' + cell.r, cell.flags]))
+  assert.equal(flagsOf.get('0_0'), 1)
+  assert.equal(flagsOf.get('1_0'), 3)
+  assert.equal(flagsOf.get('2_0'), 0)
+})

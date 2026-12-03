@@ -33,6 +33,7 @@ import { MarkerLayer } from './MarkerLayer.ts'
 import { buildPlacements, type MarkerPlacement } from './markerPlacement.ts'
 import { drawDraft, drawPath, drawRegion, labelCssPx } from './shapeDraw.ts'
 import { findTerrainRegions, fitContain, hashTerrainCells, type TerrainRegion } from './terrainRegions.ts'
+import { flagsToTransform } from './cellTransform.ts'
 import {
   buildTerrainAtlas,
   drawTerrainCell,
@@ -1097,7 +1098,7 @@ export class MapOverlay {
         if (!atlas) return
         for (const cell of plan.cells) {
           const center = worldToRaster(layer, cell.x, cell.y)
-          const drawn = drawTerrainCell(ctx, atlas, cell.type, center.x, center.y, targetRadius)
+          const drawn = drawTerrainCell(ctx, atlas, cell.type, center.x, center.y, targetRadius, flagsToTransform(cell.flags))
           if (drawn && cell.color) {
             // 单格叠加色：叠一层半透明填充，保留字形可见
             const corners = hexCorners(

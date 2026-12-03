@@ -319,6 +319,8 @@ function makeRecordingContext() {
     fillText: 0,
     strokeText: 0,
     putImageData: 0,
+    rotate: 0,
+    scale: 0,
   }
   /**
    * 每次 `stroke()` 记录一条「路径段」：该段的点、描边颜色与线宽。
@@ -353,6 +355,8 @@ function makeRecordingContext() {
   let tx = 0
   let ty = 0
   let angle = 0
+  /** 是否出现过负向 scale（镜像位）；只记布尔，桩不需要完整矩阵 */
+  let mirroredByScale = false
   const stack = []
   const context = {
     calls,
@@ -362,6 +366,9 @@ function makeRecordingContext() {
     images,
     putImages,
     clips,
+    get mirroredByScale() {
+      return mirroredByScale
+    },
     fillStyle: '',
     strokeStyle: '',
     lineWidth: 1,
@@ -399,6 +406,7 @@ function makeRecordingContext() {
       ty = 0
       angle = 0
       stack.length = 0
+      mirroredByScale = false
       context.resetFont()
     },
     setTransform() {
@@ -500,7 +508,16 @@ function makeRecordingContext() {
       ty += y
     },
     rotate(value) {
+      calls.rotate += 1
       angle += value
+    },
+    /**
+     * 镜像（`TerrainCell.f` 的镜像位）。只记录调用与符号；
+     * 桩的变换模型只关心"有没有镜像过"，不做完整矩阵。
+     */
+    scale(sx, sy) {
+      calls.scale += 1
+      if (sx < 0 || sy < 0) mirroredByScale = true
     },
     clip() {
       calls.clip += 1
@@ -14648,6 +14665,87 @@ console.log('\n场景 60：选择方式 / 笔刷命令化 —— 命令与 UI �
   runCommand(plugin, 'brush-radius-increase')
   runCommand(plugin, 'brush-radius-decrease')
   check('半径命令 +1 / -1 生效并回到原值', editor.getStatus().brushRadius === radiusBefore, `${radiusBefore} → ${editor.getStatus().brushRadius}`)
+
+  plugin.onunload()
+}
+
+// ---------------------------------------------- 场景 61：TerrainCell.f 真的改变绘制
+/**
+ * T4：`f` 位标志以前只是被读进 `RenderPlanCell.flags`，绘制层完全没读它。
+ *
+ * 验收（逐条可判伪）：
+ * 1. `f=1` → 绘制期**真的调用一次 `rotate`**（桩上下文记录）；
+ * 2. `f=2` → 调用 `scale(-1, 1)`，但**不**调用 `rotate`；
+ * 3. `f=3` → 两者都调用；
+ * 4. `f=0` / 缺省 → 一次 `rotate` / `scale` 都不调（老图路径完全没变）；
+ * 5. 每帧 `save` 与 `restore` 数量相等（成对，不漏栈）。
+ *
+ * 破坏性验证：把 `MapOverlay` 里传给 `drawTerrainCell` 的 `flagsToTransform(cell.flags)`
+ * 改回不传（恒等）⇒ 第 1 / 3 条变红。
+ */
+console.log('\n场景 61：TerrainCell.f（旋转 / 镜像）真的改变绘制')
+{
+  const canvas = makeCanvas()
+  const app = makeApp(canvas)
+  const plugin = await loadPlugin(app)
+  const store = plugin.getStore()
+  const layers = plugin.getLayerManager()
+  const canvasPath = 'Maps/World.canvas'
+  const tick = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms))
+
+  const file = await store.createMap({ name: 'World', folder: 'Maps', canvasPath })
+  const loaded = await store.load(file)
+  loaded.document.terrain['0_0'] = { t: 'forest' }
+  loaded.document.terrain['1_0'] = { t: 'mountain' }
+  await store.writeNow(file, loaded.document, 'World', ['Maps/World.canvas'])
+  await settleEvents()
+
+  runCommand(plugin, 'toggle-map-layer')
+  await tick(90)
+
+  const wrapper = canvas.canvasEl.children[0]
+  const layerCanvas = wrapper.children[0]
+  const ctx = layerCanvas._ctx
+  const document_ = layers.getDocument(canvasPath)
+
+  /** 只做一帧，返回这一帧的调用计数（视口变化一定会排一帧） */
+  const drawOneFrame = async () => {
+    ctx.resetCalls()
+    canvas.markViewportChanged()
+    flushFrames()
+    return { ...ctx.calls, mirrored: ctx.mirroredByScale }
+  }
+
+  // ---- f 缺失：老图路径，一次变换都不该有
+  document_.terrain['0_0'] = { t: 'forest' }
+  document_.terrain['1_0'] = { t: 'mountain' }
+  const plain = await drawOneFrame()
+  check(
+    'f 缺失：不调用 rotate / scale（老图逐像素一致），且这一帧确实画了地形',
+    plain.rotate === 0 && plain.scale === 0 && plain.drawImage > 0,
+    JSON.stringify(plain),
+  )
+
+  // ---- f=1：旋转 60°
+  document_.terrain['0_0'] = { t: 'forest', f: 1 }
+  const rotated = await drawOneFrame()
+  check('f=1：绘制期真的调用了一次 rotate', rotated.rotate === 1, `rotate=${rotated.rotate}`)
+  check('f=1：save / restore 成对（不漏栈）', rotated.save === rotated.restore, `save=${rotated.save} restore=${rotated.restore}`)
+
+  // ---- f=2：只镜像
+  document_.terrain['0_0'] = { t: 'forest', f: 2 }
+  const mirrored = await drawOneFrame()
+  check('f=2：调用 scale(-1,1) 但不调用 rotate', mirrored.mirrored === true && mirrored.rotate === 0, JSON.stringify(mirrored))
+
+  // ---- f=3：既转又镜像
+  document_.terrain['0_0'] = { t: 'forest', f: 3 }
+  const both = await drawOneFrame()
+  check('f=3：rotate 与镜像同时发生', both.rotate === 1 && both.mirrored === true, JSON.stringify(both))
+
+  // ---- 回到 f=0：又变回"不调任何变换"
+  document_.terrain['0_0'] = { t: 'forest', f: 0 }
+  const back = await drawOneFrame()
+  check('f=0：回到完全不调 rotate / scale', back.rotate === 0 && back.scale === 0, JSON.stringify(back))
 
   plugin.onunload()
 }

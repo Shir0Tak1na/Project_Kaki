@@ -12,6 +12,7 @@
  */
 
 import { hexCorners, type GridSpec, type HexOrientation } from '../core/hex.ts'
+import { isIdentityTransform, type CellTransform } from './cellTransform.ts'
 import type { GlyphShape } from './terrainStyle.ts'
 import { listResolvedTerrainStyles, type ResolvedTerrainStyle } from './terrainCatalog.ts'
 
@@ -264,6 +265,18 @@ export function buildTerrainAtlas(options: BuildAtlasOptions): TerrainAtlas | nu
 }
 
 /** 在离屏画布上画一格：把精灵按目标边长缩放贴合 */
+/**
+ * 把一格精灵贴到画布上（可选旋转 / 镜像 / 变体偏移）。
+ *
+ * 变换必须发生在**格子局部坐标**里（`translate(格心) → rotate / scale → 以 -half 为原点贴图`），
+ * 绝不能改世界投影 —— 否则相邻格会跟着一起转。
+ *
+ * `f` 缺失或为 0 时走**与旧版完全相同的直贴路径**（`isIdentityTransform`）：
+ * 老图必须逐像素一致，多包一层 `save/restore` 虽理论上等价，但没有必要冒这个险。
+ *
+ * 镜像用的是 `scale(-1, 1)`：**只镜像图元内容**，不镜像描边宽度 / 位置 ——
+ * 描边在精灵里是同一条六边形（左右对称），镜像不改变它。
+ */
 export function drawTerrainCell(
   ctx: CanvasRenderingContext2D,
   atlas: TerrainAtlas,
@@ -271,20 +284,47 @@ export function drawTerrainCell(
   centerX: number,
   centerY: number,
   targetRadius: number,
+  transform?: CellTransform,
 ): boolean {
   const sprite = atlas.sprites.get(id)
   if (!sprite) return false
   const half = targetRadius * (sprite.size / (atlas.spriteRadius * 2))
+
+  if (transform === undefined || isIdentityTransform(transform)) {
+    ctx.drawImage(
+      atlas.canvas,
+      sprite.x - sprite.size / 2,
+      sprite.y - sprite.size / 2,
+      sprite.size,
+      sprite.size,
+      centerX - half,
+      centerY - half,
+      half * 2,
+      half * 2,
+    )
+    return true
+  }
+
+  // 变体偏移按格半径换算（0 偏移时这一步就是纯 translate(center)）
+  const offsetX = transform.offset.dx * targetRadius
+  const offsetY = transform.offset.dy * targetRadius
+  ctx.save()
+  ctx.translate(centerX + offsetX, centerY + offsetY)
+  if (transform.rotationDegrees !== 0) {
+    ctx.rotate((transform.rotationDegrees * Math.PI) / 180)
+  }
+  if (transform.mirrored) ctx.scale(-1, 1)
   ctx.drawImage(
     atlas.canvas,
     sprite.x - sprite.size / 2,
     sprite.y - sprite.size / 2,
     sprite.size,
     sprite.size,
-    centerX - half,
-    centerY - half,
+    -half,
+    -half,
     half * 2,
     half * 2,
   )
+  ctx.restore()
   return true
 }

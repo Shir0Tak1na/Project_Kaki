@@ -24,8 +24,8 @@
 - 默认测试库：`E:\ObsidianPulgins\test-vault`（插件目录为 `plugins\project-kaki`）
 - 正式库：`D:\TOS\万千旅路｜Thousands of Sands`，未经用户明确要求不要部署。
 - 代码仓库：`https://github.com/Shir0Tak1na/Project_Kaki`（Apache-2.0，`origin` / `main`）
-- 单元测试：793 个通过
-- 冒烟测试：60 个场景、1748 条断言全部通过
+- 单元测试：799 个通过
+- 冒烟测试：61 个场景、1754 条断言全部通过
 - 类型检查必须为 0 错（`node node_modules/typescript/bin/tsc --noEmit`）
 - `git`：工作区**干净**；**已发版到 `1.4.3`**（tag `1.4.3`，Release 由 tag 推送触发）。
   这一版装了图层混合模式 / 群系新增删除 / Base 分批 / 群系改 ID / 导出保真。
@@ -52,12 +52,25 @@
 
 ## 最近几轮（倒序：最新在最上）
 
-- **最新一轮（选区图章 + 60° 旋转，2026-11-15）**：PLAN §3 P2 第 4 项。`rotateAxial60`（纯轴向，
+- **最新一轮（T4：`TerrainCell.f` 真正影响绘制，2026-12-03）**：新建纯函数
+  `src/render/cellTransform.ts`（`flagsToRotation / flagsToMirror / flagsToVariant / variantOffsetFor /
+  flagsToTransform / isIdentityTransform`；位语义 1=旋转、2=镜像、4 起=变体**原样不动**）。
+  `spriteAtlas.drawTerrainCell` 增加可选 `CellTransform`：恒等时走**与旧版逐字节相同**的直贴路径；
+  非恒等才在**格子局部坐标**里 `translate → rotate(60°) → scale(-1,1)`。`MapOverlay` 地形遍历传
+  `flagsToTransform(cell.flags)`。导入 / 导出 / 撤销一字未改。
+  单测 799（新增 `cellTransform.test.ts` 5 条 + `renderPlan` flags 透传 1 条）· 冒烟 61 场景 / 1754 断言
+  （场景 61 用桩画布记录 `rotate` / `scale`）· 破坏性验证去掉变换参数 ⇒ 3 条红。
+  导出仍是纯色六边形（本来无字形）⇒ 旋转在导出图不可见；**autotile 未做**（写进 PLAN §3 第 7 项 / README）。
+  流水 `DEVLOG.md` §二十八。**尚未发版**。
+- **再上一轮（T3 交互三件 + T2 选区几何，2026-12-03）**：浮窗「上一步：<label>」·
+  调试浮层（`toggle-debug-overlay`，默认关、关时移除节点）· 选择方式/笔刷 8 条命令（转发到侧栏同一 Host）；
+  选区扩展 / 收缩 / 方向推 / 同地形魔棒 / `//replace A B`（只改 `t`）。流水 `DEVLOG.md` §二十七。
+- **上一轮（选区图章 + 60° 旋转，2026-11-15）**：PLAN §3 P2 第 4 项。`rotateAxial60`（纯轴向，
   与朝向无关）+ `selectionSet.ts` 的旋转 / 平移 / 剪贴板纯函数；`MapEditor` 的内存剪贴板与
   `copySelectionAsStamp` / `pasteStampSelection` / `rotateCellSelection` 全部走既有 `commit`
   （**一次操作 = 一条历史**）；四条无前缀命令，`PluginAction.visible` 让"没有选区 / 没有剪贴板"时
   命令**不出现**。粘贴保留目标格的未知键（§5.11）；旋转是"搬走"，连转 6 次回原位。
-  单测 788 → **793** · 冒烟 1725 → **1748（60 场景）** · 构建 **96 模块 / 1698.3 KiB** · 两处破坏性验证。
+  单测 780 → **788** · 冒烟 1707 → **1725（56 场景）** · 构建 **96 模块 / 1698.3 KiB** · 两处破坏性验证。
   流水 `DEVLOG.md` §二十六。**尚未发版**。
 - **上一轮（导出保真：标记图片内联，2026-11-15）**：用户要求导出与画布一致。动手前先纠正一处文档债 ——
   **区域边框与标记字形早就在导出里了**（`5d0e822` 起，README / FEATURE-AUDIT 的描述过期）；
