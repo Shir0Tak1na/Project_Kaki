@@ -67,11 +67,14 @@ import {
   buildStampClipboard,
   cellsInRect,
   cloneTerrainCell,
-  expandSelectionByTerrain as expandByTerrain,
+  expandSelectionByRings,
+  expandSelectionByTerrain,
   intersectSelection,
   normalizeSelection,
   rotateSelectionWithSources,
   sameCellSelection,
+  shiftSelectionInDirection,
+  shrinkSelectionByRings,
   stampCellOnto,
   stampPlacements,
   summarizeSelection,
@@ -81,6 +84,7 @@ import {
   type SelectionSummary,
   type StampCell,
 } from '../render/selectionSet.ts'
+import { isBuiltinTerrain } from '../render/terrainCatalog.ts'
 import { matchesGroup, type RuleGroup, type SelectionRuleContext } from '../render/selectionRules.ts'
 import { isNumericField, OVERLAY_FIELDS, type FieldId } from '../render/overlayFields.ts'
 import { nextLabelId, nextMarkerId, snapToCellCenter } from '../render/markerPlacement.ts'
@@ -937,11 +941,11 @@ export class MapEditor {
     return this.cellSelection.length
   }
 
-  /** 以当前选择为种子，按**同地形连通**扩展（§C.3 第 9 条） */
+  /** 以当前选择为种子，按**同地形连通**扩展（§C.3 第 9 条；命令面板的"魔棒"入口就是它） */
   expandSelectionByTerrain(): number {
     const document_ = this.options.getDocument()
     if (!document_) return 0
-    this.setCellSelection(expandByTerrain(document_, this.cellSelection))
+    this.setCellSelection(expandSelectionByTerrain(document_, this.cellSelection))
     return this.cellSelection.length
   }
 
@@ -1111,6 +1115,106 @@ export class MapEditor {
     // 选区跟着转，连按才是在"继续转这个形状"；选择不进历史，撤销后它停在新位置（既有口径）
     this.setCellSelection([...targets])
     return { rotated: targets.size, covered, changed: true }
+  }
+
+  /* ------------------------------------------- 选区几何：扩展 / 收缩 / 方向推 / 魔棒 */
+
+  /**
+   * 选区向外扩 `rings` 圈（按六邻域）。返回新的格数；0 = 空选区，负数按 0 处理。
+   *
+   * 纯选择操作 —— 不改地图数据、不进历史。
+   */
+  expandCellSelection(rings = 1): number {
+    if (this.cellSelection.length === 0) return 0
+    const next = expandSelectionByRings(this.cellSelection, rings)
+    this.setCellSelection(next)
+    return next.length
+  }
+
+  /**
+   * 选区向内收 `rings` 圈（剥掉外层）。返回新的格数；负数按 0。
+   *
+   * 纯选择操作 —— 不改地图数据、不进历史。
+   * 收缩到空 → 返回 0（调用方决定要不要给用户一句提示）。
+   */
+  shrinkCellSelection(rings = 1): number {
+    if (this.cellSelection.length === 0) return 0
+    const next = shrinkSelectionByRings(this.cellSelection, rings)
+    this.setCellSelection(next)
+    return next.length
+  }
+
+  /**
+   * 选区整体沿轴向方向 `dir`（0..5）平移一格。返回新格数；负数 / 超范围按模。
+   *
+   * 纯选择操作 —— 只换格键，不改地图数据。
+   */
+  shiftCellSelection(dir: number): number {
+    if (this.cellSelection.length === 0) return 0
+    const next = shiftSelectionInDirection(this.cellSelection, dir)
+    this.setCellSelection(next)
+    return next.length
+  }
+
+  /* ------------------------------------------------ 整批替换地形：//replace A B */
+
+  /**
+   * 把当前选区里 `fromId` 的地形替换成 `toId`。
+   *
+   * 三条口径：
+   * 1. 一次提交 = 一条历史（用户可能刷一大片再一键换地形，撤销必须一次回退）；
+   * 2. 只改 `t` 字段 —— 温度 / 深度 / 群系 / 未知键都原样保留（用户的意图是"换地形种类，不是重刷整格"）；
+   * 3. `fromId` / `toId` 必须是**已知地形**（内置 9 种或 `custom:` 自定义）。返回"替换 N 格（另有 M 格本来就是 to，未计入）"。
+   *
+   * @returns `{ replaced, alreadyTo, error }` —— error 非空时其它字段无意义
+   */
+  replaceTerrainInSelection(
+    fromId: string,
+    toId: string,
+  ): { replaced: number; alreadyTo: number; error: string | null } {
+    const document_ = this.options.getDocument()
+    if (!document_ || this.cellSelection.length === 0) return { replaced: 0, alreadyTo: 0, error: '当前没有选中格。' }
+
+    const customTerrainIds: string[] = []
+    for (const item of document_.definitions?.terrains ?? []) {
+      const t = item as { id?: unknown }
+      if (typeof t.id === 'string') customTerrainIds.push(t.id)
+    }
+    const knownTerrain = (id: string): boolean => {
+      if (isBuiltinTerrain(id)) return true
+      if (customTerrainIds.includes(id)) return true
+      return false
+    }
+    if (!knownTerrain(fromId)) return { replaced: 0, alreadyTo: 0, error: `未知地形：${fromId}（不认识内置 9 种，也不在本文件的自定义列表里）` }
+    if (!knownTerrain(toId)) return { replaced: 0, alreadyTo: 0, error: `未知地形：${toId}（不认识内置 9 种，也不在本文件的自定义列表里）` }
+
+    const ops: MapOp[] = []
+    let alreadyTo = 0
+    for (const key of this.cellSelection) {
+      const axial = parseCellKey(key)
+      if (axial === null) continue
+      const cell = document_.terrain[key]
+      if (!cell || cell.t === undefined) continue
+      if (cell.t === toId) {
+        alreadyTo += 1
+        continue
+      }
+      if (cell.t !== fromId) continue
+
+      const previous = cloneTerrainCell(cell)
+      const next: TerrainCell = { ...cell, t: toId }
+      ops.push({
+        kind: 'setTerrain',
+        q: axial.q,
+        r: axial.r,
+        next,
+        previous,
+      })
+    }
+    if (ops.length === 0) return { replaced: 0, alreadyTo, error: null }
+
+    this.commit(ops, `替换地形：${fromId} → ${toId}（${ops.length} 格）`)
+    return { replaced: ops.length, alreadyTo, error: null }
   }
 
   /** 最近一条历史的标签（撤销面板 / 状态提示要能读懂"刚才做了什么"） */

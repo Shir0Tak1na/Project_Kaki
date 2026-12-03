@@ -14343,6 +14343,129 @@ console.log('\n场景 56：选区图章 —— 复制 / 粘贴 / 旋转 60°')
   plugin.onunload()
 }
 
+// ---------------------------------------------- 场景 57：选区几何（扩展 / 收缩 / 方向推 / 魔棒）+ //replace A B
+/**
+ * PLAN §3 P2 第 5 项。盯四件事：
+ * - 扩展 / 收缩 是纯选择操作（不改数据、不进历史）；
+ * - 魔棒只走同地形连通块（跨过异地形的断）；
+ * - //replace 只改 `t` 字段（温度 / 深度 / 群系原样保留），一次提交 = 一条历史；
+ * - 输入未知地形 → 报错且一格都没写。
+ *
+ * 破坏性验证：
+ * - 把 `replaceTerrainInSelection` 里的"只改 t"改成整格替换 ⇒ 温度那条变红；
+ * - 把"校验未知地形"那段注释掉 ⇒ "未知地形不写"那条变红。
+ */
+console.log('\n场景 57：选区几何（扩展 / 收缩 / 方向推 / 魔棒）+ //replace A B')
+{
+  const canvas = makeCanvas()
+  const app = makeApp(canvas)
+  const plugin = await loadPlugin(app)
+  const store = plugin.getStore()
+  const layers = plugin.getLayerManager()
+  const canvasPath = 'Maps/World.canvas'
+  const tick = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms))
+  await store.createMap({ name: 'World', folder: 'Maps', canvasPath })
+  runCommand(plugin, 'toggle-map-layer')
+  await tick(90)
+
+  const editor = layers.getActiveEditor()
+  const document_ = layers.getDocument(canvasPath)
+  const terrain = document_.terrain
+
+  // ===== 扩展 / 收缩：单点扩 1 圈 = 7 格（自己 + 6 邻居）
+  terrain['0_0'] = { t: 'forest', temp: 10 }
+  editor.setCellSelection(['0_0'])
+  runCommand(plugin, 'expand-map-selection')
+  check('扩展 1 圈：单点 → 7 格（自己 + 6 邻居）', editor.getCellSelection().length === 7 && editor.getCellSelection().includes('0_0'))
+  check('扩展是纯选择操作：不改数据、不进历史', editor.getStatus().undo === 0 && terrain['0_0']?.temp === 10)
+
+  runCommand(plugin, 'shrink-map-selection')
+  check('收缩 1 圈：7 格全部都是外圈 → 收到底空', editor.getCellSelection().length === 0)
+
+  // ===== 方向推：选一片格 → shift dir=0 (+q) → 键整体平移一格
+  terrain['0_0'] = { t: 'forest' }
+  terrain['1_0'] = { t: 'water' }
+  editor.setCellSelection(['0_0', '1_0'])
+  runCommand(plugin, 'shift-map-selection-dir-0')
+  check(
+    '方向推 dir=0（+q）：选区的键整体 +1',
+    editor.getCellSelection().length === 2 &&
+      editor.getCellSelection().includes('1_0') &&
+      editor.getCellSelection().includes('2_0'),
+    JSON.stringify(editor.getCellSelection()),
+  )
+  check('方向推是纯选择操作：数据留在原位、不进历史', terrain['0_0']?.t === 'forest' && terrain['1_0']?.t === 'water' && editor.getStatus().undo === 0)
+
+  // ===== 魔棒（同地形连通扩展）：两片森林中间隔一条水
+  terrain['10_0'] = { t: 'forest' }
+  terrain['11_0'] = { t: 'forest' }
+  terrain['12_0'] = { t: 'forest' }
+  terrain['13_0'] = { t: 'water' } // 中间一条河
+  terrain['14_0'] = { t: 'forest' }
+  terrain['15_0'] = { t: 'forest' }
+  terrain['16_0'] = { t: 'forest' }
+  editor.setCellSelection(['10_0'])
+  runCommand(plugin, 'flood-fill-map-selection')
+  const selectedForest = new Set(editor.getCellSelection())
+  check('魔棒：只扩到连通的那一片（3 格），隔河的那一片不进', selectedForest.size === 3 && selectedForest.has('10_0') && !selectedForest.has('14_0'))
+
+  // ===== //replace：弹 prompt，输入 "forest water"
+  terrain['20_0'] = { t: 'forest', temp: 20, depth: 100 }
+  terrain['21_0'] = { t: 'forest', temp: 25 }
+  terrain['22_0'] = { t: 'desert', temp: 30 } // 本来就不是 forest
+  editor.setCellSelection(['20_0', '21_0', '22_0'])
+
+  const prompts = []
+  plugin.setPromptModalFactory((_app, options, onSubmit) => {
+    prompts.push({ options, onSubmit })
+    return { open() {} }
+  })
+
+  const undoBeforeReplace = editor.getStatus().undo
+  runCommand(plugin, 'replace-terrain-in-selection')
+  check('//replace 命令触发了 prompt', prompts.length === 1)
+
+  // 模拟用户输入 "forest water"
+  const replacePrompt = prompts[prompts.length - 1]
+  replacePrompt.onSubmit('forest water')
+  check(
+    '//replace：选区内的 forest 全变成 water，temperature / depth 等其它字段不变',
+    terrain['20_0']?.t === 'water' && terrain['20_0']?.temp === 20 && terrain['20_0']?.depth === 100 &&
+      terrain['21_0']?.t === 'water' && terrain['21_0']?.temp === 25 &&
+      terrain['22_0']?.t === 'desert',
+    `20_0=${JSON.stringify(terrain['20_0'])} / 21_0=${JSON.stringify(terrain['21_0'])} / 22_0=${JSON.stringify(terrain['22_0'])}`,
+  )
+  check(
+    '//replace 是一次提交 = 一条历史',
+    editor.getStatus().undo === undoBeforeReplace + 1 &&
+      String(editor.getUndoLabel()).startsWith('替换地形：forest → water'),
+    `undo=${editor.getStatus().undo} / label=${String(editor.getUndoLabel())}`,
+  )
+
+  // 撤销一次应该全退回去（温度 / 深度也一并回到替换前）
+  runCommand(plugin, 'undo-map-edit')
+  check(
+    '//replace 一次撤销把所有被换的格都退回去（包括非 t 字段）',
+    terrain['20_0']?.t === 'forest' && terrain['20_0']?.temp === 20 &&
+      terrain['21_0']?.t === 'forest',
+    `20_0=${JSON.stringify(terrain['20_0'])}`,
+  )
+
+  // ===== //replace 输入未知地形：报错、一格都没写
+  terrain['30_0'] = { t: 'forest', temp: 5 }
+  editor.setCellSelection(['30_0'])
+  const undoBeforeUnknown = editor.getStatus().undo
+  runCommand(plugin, 'replace-terrain-in-selection')
+  prompts[prompts.length - 1].onSubmit('forest notexist')
+  check(
+    '//replace 输入未知地形 → 不写、不进历史',
+    terrain['30_0']?.t === 'forest' && editor.getStatus().undo === undoBeforeUnknown,
+    `terrain=${JSON.stringify(terrain['30_0'])} / undo=${editor.getStatus().undo}`,
+  )
+
+  plugin.onunload()
+}
+
 // ---------------------------------------------- 文档基线自检（防止基线漂移）
   /**
    * 文档里写着"本次冒烟有多少条断言"，这里让它自己对一次账。

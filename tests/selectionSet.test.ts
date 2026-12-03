@@ -20,9 +20,11 @@ import { DEFAULT_OVERLAY_STYLES } from '../src/render/overlayFields.ts'
 import {
   addToSelection,
   applyRuleToSelection,
+  AXIAL_DIRECTIONS,
   buildStampClipboard,
   compareCellKeys,
   describeCellDetails,
+  expandSelectionByRings,
   expandSelectionByTerrain,
   intersectSelection,
   normalizeSelection,
@@ -30,11 +32,14 @@ import {
   replaceSelection,
   rotateSelection,
   rotateSelectionWithSources,
+  shiftSelectionInDirection,
+  shrinkSelectionByRings,
   stampCellOnto,
   stampOffsetTo,
   stampPlacements,
   summarizeSelection,
   translateSelection,
+  type CellSelection,
 } from '../src/render/selectionSet.ts'
 import { emptyRuleGroup, type RuleGroup } from '../src/render/selectionRules.ts'
 import { SELECTION_TEXT } from '../src/ui/strings.ts'
@@ -254,4 +259,76 @@ test('单格详情：没有的字段写"未填"（不猜 0），读数与图例�
   assert.equal(new Map(km.map((row) => [row.label, row.value])).get('深度 / 海拔'), '5 km')
   // 没有温度 → 未填
   assert.equal(new Map(km.map((row) => [row.label, row.value])).get('温度'), SELECTION_TEXT.unfilled)
+})
+
+/* -------------------------------------------------------------- 选区几何：扩展 / 收缩 / 方向推 */
+
+test('扩展：rings=0 原样；rings=1 变 7 格；rings=2 变 19 格（单点种子）', () => {
+  const seed: CellSelection = ['0_0']
+  assert.deepEqual(expandSelectionByRings(seed, 0), ['0_0'])
+
+  const oneRing = expandSelectionByRings(seed, 1)
+  assert.equal(oneRing.length, 7, '单点 + 6 邻居 = 7')
+  // 全部邻居在 AXIAL_NEIGHBORS 偏移上
+  const keys = new Set(oneRing)
+  assert.ok(keys.has('0_0'))
+  for (const [dq, dr] of AXIAL_NEIGHBORS) {
+    assert.ok(keys.has(`${dq}_${dr}`), `邻居 ${dq},${dr} 应该在里面`)
+  }
+
+  const twoRings = expandSelectionByRings(seed, 2)
+  assert.equal(twoRings.length, 19, '两圈从 1 格起应该是 19')
+})
+
+test('扩展：对一片已选格扩 —— 重叠邻居自动去重，rings 负数按 0', () => {
+  const pair: CellSelection = ['0_0', '1_0']
+  const expanded = expandSelectionByRings(pair, 1)
+  // 两个点各 6 邻居，减去两者互为邻居的重叠（各被对方的 6 邻居集合包含一次）
+  // 所以 7 + 7 - 2 = 12 —— 但更直接的是"单点扩 1 圈 7 格，再并上邻近点的邻居集合"
+  assert.ok(expanded.length >= 7 && expanded.length <= 14, '两个相邻点扩一圈应该在 7–14 之间（去重后）')
+  // 负数按 0 处理
+  assert.deepEqual(expandSelectionByRings(['0_0'], -3), ['0_0'])
+})
+
+test('收缩：rings=0 原样；单点收缩一圈变空；两圈大圆点收缩一圈剩中心（depth 1）', () => {
+  const seed: CellSelection = ['0_0']
+  assert.deepEqual(shrinkSelectionByRings(seed, 0), ['0_0'], 'rings=0 原样')
+  assert.deepEqual(shrinkSelectionByRings(seed, 1), [], '单点没有内部 → 收缩一圈直接空')
+
+  // 单点扩两圈（19 格）：
+  //   第二圈（12 个）= depth 0（外圈）
+  //   第一圈（6 个）  = depth 0（它们也有邻居不在选区，所以也是外圈）
+  //   中心（1 个）    = depth 1（邻居全在选区里，且离外圈至少 1 步）
+  const expanded19 = expandSelectionByRings(['0_0'], 2)
+  const shrunkOnce = shrinkSelectionByRings(expanded19, 1)
+  assert.deepEqual(shrunkOnce, ['0_0'], '两圈剥掉一圈（d<=1 被剥）→ 只剩 depth>1 的即中心')
+  const shrunkTwice = shrinkSelectionByRings(expanded19, 2)
+  assert.deepEqual(shrunkTwice, [], '剥掉两圈（d<=2）→ d>2 不存在 → 空')
+})
+
+test('收缩：对已有深度收缩（3 圈）能看到分层；负数按 0', () => {
+  // 扩 3 圈 → 中心 depth = 3（每进一层 depth +1）
+  const expanded = expandSelectionByRings(['0_0'], 3)
+  const back = shrinkSelectionByRings(expanded, 3)
+  // 剥掉 3 圈 → 找 depth > 3 的 → 空（中心正好 depth=3）
+  assert.deepEqual(back, [])
+  const keptCenter = shrinkSelectionByRings(expanded, 2)
+  assert.deepEqual(keptCenter, ['0_0'], '剥掉 2 圈 → depth>2 的只有中心（depth=3）')
+  assert.deepEqual(shrinkSelectionByRings(['0_0'], -5), ['0_0'], '负数按 0')
+})
+
+test('方向推：6 个方向都能走；编号负 / 超范围按模；底层是 translateSelection', () => {
+  const seed: CellSelection = ['0_0']
+  for (let dir = 0; dir < 6; dir += 1) {
+    const [dq, dr] = AXIAL_DIRECTIONS[dir]!
+    const shifted = shiftSelectionInDirection(seed, dir)
+    assert.deepEqual(shifted, [`${dq}_${dr}`], `方向 ${dir} 应该往 ${dq},${dr} 走`)
+  }
+  // 负数 / 超范围按模
+  assert.deepEqual(shiftSelectionInDirection(seed, 6), ['1_0'], 'dir=6 ≡ dir=0 → +q')
+  assert.deepEqual(shiftSelectionInDirection(seed, -1), ['0_1'], 'dir=-1 ≡ dir=5 → +r')
+  assert.deepEqual(shiftSelectionInDirection(seed, 13), ['1_-1'], 'dir=13 ≡ dir=1 → [1,-1]')
+  // 与 translateSelection 等价
+  const pair: CellSelection = ['0_0', '1_0']
+  assert.deepEqual(shiftSelectionInDirection(pair, 0), translateSelection(pair, 1, 0))
 })

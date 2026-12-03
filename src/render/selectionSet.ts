@@ -197,6 +197,132 @@ export function expandSelectionByTerrain(document: MapDocument, seeds: CellSelec
   return normalizeSelection([...result])
 }
 
+/* ------------------------------------------------ 选区几何：扩展 / 收缩 / 方向推 */
+
+/**
+ * 选区扩展：按六邻域把选区向外扩 `rings` 圈。
+ *
+ * `rings = 0` → 原样；`rings = 1` → 自己 + 每格的 6 个邻居（重叠的邻居自动去重）；
+ * `rings = 2` → 自己 + 1 圈 + 2 圈，共 19 格（从 1 格起）。
+ *
+ * 用 `AXIAL_NEIGHBORS` 逐圈 BFS，而不是 `cellsInRadius`（后者以原点为中心）。
+ * 对选区的每格作为种子向外扩，结果取并集 ⇒ 形状像一片"毛边"的选区，不是严格的圆。
+ *
+ * 为什么不是"只扩到地图里真实存在的格"：扩展是**选择的几何操作**，
+ * 不是"去选不存在的东西"那么简单 —— 用户可能想先扩到空格子，再往里刷数据。
+ * （收缩 / 方向推同一条口径）
+ */
+export function expandSelectionByRings(selection: CellSelection, rings: number): CellSelection {
+  const r = Math.max(0, Math.floor(rings))
+  if (r === 0) return normalizeSelection(selection)
+
+  const seeds = normalizeSelection(selection)
+  const result = new Set<string>(seeds)
+  const frontier: string[] = [...seeds]
+  for (let ring = 0; ring < r; ring += 1) {
+    const next: string[] = []
+    for (const key of frontier) {
+      const axial = parseCellKey(key)
+      if (axial === null) continue
+      for (const [dq, dr] of AXIAL_NEIGHBORS) {
+        const neighborKey = cellKey(axial.q + dq, axial.r + dr)
+        if (result.has(neighborKey)) continue
+        result.add(neighborKey)
+        next.push(neighborKey)
+      }
+    }
+    frontier.splice(0, frontier.length, ...next)
+    if (frontier.length === 0) break
+  }
+  return normalizeSelection([...result])
+}
+
+/**
+ * 选区收缩：剥掉外层 `rings` 圈。
+ *
+ * 做法：对选区里的每一格做一次 BFS 往外数，看它到"选区外"的最短六边形距离。
+ * 距离 ≤ rings 的那一圈被剥掉，距离 > rings 的留下。
+ * `rings = 0` → 原样；`rings = 1` → 剥掉外圈（"表面"那些）。
+ *
+ * 为什么用这个口径：逐格"内部邻居数 >= 6 - rings"的写法在极端形状下会错
+ * （比如一个直线，两端各有 1 邻居，rings=1 时它们是外圈 —— 用邻居数会漏剥）。
+ * 到"选域外"的距离是**精确**的定义，也是图形学里剥外壳的标准口径。
+ *
+ * 收缩到空就返回空集（不是 null / undefined）：让调用方一句人话提示。
+ */
+export function shrinkSelectionByRings(selection: CellSelection, rings: number): CellSelection {
+  const r = Math.max(0, Math.floor(rings))
+  if (r === 0) return normalizeSelection(selection)
+
+  const seeds = normalizeSelection(selection)
+  if (seeds.length === 0) return []
+  const inSelection = new Set(seeds)
+
+  // 外圈：选区内且**至少有一个邻居不在选区里**的格 —— 这些就是"选区的皮肤"。
+  // 把它们当作 BFS 的起点（depth = 0，因为它们本身就在"选区与外界的边界"），
+  // 然后向内层层推进 —— 最后每个选区内格的 depth 就是它"到选区外的最短距离"。
+  const outer: string[] = []
+  for (const key of seeds) {
+    const axial = parseCellKey(key)
+    if (axial === null) continue
+    let onSurface = false
+    for (const [dq, dr] of AXIAL_NEIGHBORS) {
+      if (!inSelection.has(cellKey(axial.q + dq, axial.r + dr))) {
+        onSurface = true
+        break
+      }
+    }
+    if (onSurface) outer.push(key)
+  }
+
+  const distance = new Map<string, number>()
+  const queue: Array<{ key: string; depth: number }> = outer.map((key) => ({ key, depth: 0 }))
+  for (const key of outer) distance.set(key, 0)
+
+  while (queue.length > 0) {
+    const item = queue.shift()!
+    const axial = parseCellKey(item.key)
+    if (axial === null) continue
+    for (const [dq, dr] of AXIAL_NEIGHBORS) {
+      const neighborKey = cellKey(axial.q + dq, axial.r + dr)
+      if (!inSelection.has(neighborKey)) continue // 只向内推进，不走出选区
+      if (distance.has(neighborKey)) continue
+      distance.set(neighborKey, item.depth + 1)
+      queue.push({ key: neighborKey, depth: item.depth + 1 })
+    }
+  }
+
+  // 距离 > r 的留下（distance 未标到的 = 选区完全封闭的空腔，理论上不存在这种情况；
+  // 但万一整份选区就是个环呢？外层剥掉后内层也许没被 BFS 触达 —— 保守保留）
+  const kept = seeds.filter((key) => {
+    const d = distance.get(key)
+    return d === undefined ? true : d > r
+  })
+  return normalizeSelection(kept)
+}
+
+/** 六个轴向方向的偏移常量（与 AXIAL_NEIGHBORS 同序：[+q, +q-r, -r, -q, -q+r, +r]） */
+export const AXIAL_DIRECTIONS: ReadonlyArray<readonly [number, number]> = [
+  [1, 0],
+  [1, -1],
+  [0, -1],
+  [-1, 0],
+  [-1, 1],
+  [0, 1],
+]
+
+/**
+ * 选区方向推：整体沿 `dir`（0..5）平移一格。
+ *
+ * 底层就是 `translateSelection`（T1 已写好）；这里只是把"方向编号 → 偏移"
+ * 串起来，并确保方向编号是合法的 0..5（负 / 超范围按模）。
+ */
+export function shiftSelectionInDirection(selection: CellSelection, dir: number): CellSelection {
+  const index = ((Math.trunc(dir) % 6) + 6) % 6
+  const [dq, dr] = AXIAL_DIRECTIONS[index]!
+  return translateSelection(selection, dq, dr)
+}
+
 /* ------------------------------------------------ 选区图章：旋转 / 平移 / 复制粘贴 */
 
 /** 旋转后的一对映射：`from` 是原格键，`to` 是旋转后落在的格键 */

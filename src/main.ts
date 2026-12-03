@@ -623,6 +623,87 @@ export default class ProjectKakiPlugin extends Plugin {
         run: () => this.rotateSelectionNotice(5),
       },
       {
+        // 选区向外扩 1 圈（六邻域，BFS）。纯选择操作 —— 不改地图数据、不进历史。
+        id: 'expand-map-selection',
+        name: '选区扩展 1 圈',
+        icon: 'expand',
+        group: 'edit',
+        available: hasSelection,
+        visible: hasSelection,
+        describe: () => {
+          const count = activeEditor()?.getCellSelection().length ?? 0
+          return count === 0 ? '当前没有选中格' : `向外扩 1 圈（选区内 ${count} 格 + 每格的六邻域）`
+        },
+        run: () => {
+          const editor = activeEditor()
+          if (!editor) return
+          const next = editor.expandCellSelection(1)
+          new Notice(next === 0 ? '当前选区是空的。' : `已扩展到 ${next} 格`, NOTICE_MAX_MS)
+        },
+      },
+      {
+        // 选区向内收 1 圈（剥掉外壳）。收缩到空 = 空集。
+        id: 'shrink-map-selection',
+        name: '选区收缩 1 圈',
+        icon: 'shrink',
+        group: 'edit',
+        available: hasSelection,
+        visible: hasSelection,
+        describe: () => {
+          const count = activeEditor()?.getCellSelection().length ?? 0
+          return count === 0 ? '当前没有选中格' : `向内剥掉 1 圈外壳（${count} 格收缩到内部）`
+        },
+        run: () => {
+          const editor = activeEditor()
+          if (!editor) return
+          const next = editor.shrinkCellSelection(1)
+          new Notice(next === 0 ? '选区收缩到空了（按 Esc 取消选择）。' : `已收缩到 ${next} 格`, NOTICE_MAX_MS)
+        },
+      },
+      {
+        // 同地形连通扩展（魔棒）：从当前选区出发，只走"与种子同一种地形"的邻居。
+        id: 'flood-fill-map-selection',
+        name: '魔棒：同地形连通扩展',
+        icon: 'wand',
+        group: 'edit',
+        available: hasSelection,
+        visible: hasSelection,
+        describe: () => {
+          const count = activeEditor()?.getCellSelection().length ?? 0
+          return count === 0 ? '先选中一片地形当种子' : `从选中的 ${count} 格出发，扩到同地形的整片连通区`
+        },
+        run: () => {
+          const editor = activeEditor()
+          if (!editor) return
+          const next = editor.expandSelectionByTerrain()
+          new Notice(next === 0 ? '种子里没有地形，没法扩。' : `魔棒扩到 ${next} 格`, NOTICE_MAX_MS)
+        },
+      },
+      // 六个轴向方向推一格（纯选择操作，只换格键，不改数据）。
+      // 方向编号遵循 AXIAL_NEIGHBORS 的顺序：[+q, +q-r, -r, -q, -q+r, +r]。
+      { id: 'shift-map-selection-dir-0', name: '选区方向推：dir 0 (+q)', icon: 'arrow-right', group: 'edit', available: hasSelection, visible: hasSelection, run: () => this.shiftSelectionNotice(0) },
+      { id: 'shift-map-selection-dir-1', name: '选区方向推：dir 1 (+q, -r)', icon: 'arrow-right', group: 'edit', available: hasSelection, visible: hasSelection, run: () => this.shiftSelectionNotice(1) },
+      { id: 'shift-map-selection-dir-2', name: '选区方向推：dir 2 (-r)', icon: 'arrow-up-right', group: 'edit', available: hasSelection, visible: hasSelection, run: () => this.shiftSelectionNotice(2) },
+      { id: 'shift-map-selection-dir-3', name: '选区方向推：dir 3 (-q)', icon: 'arrow-left', group: 'edit', available: hasSelection, visible: hasSelection, run: () => this.shiftSelectionNotice(3) },
+      { id: 'shift-map-selection-dir-4', name: '选区方向推：dir 4 (-q, +r)', icon: 'arrow-left', group: 'edit', available: hasSelection, visible: hasSelection, run: () => this.shiftSelectionNotice(4) },
+      { id: 'shift-map-selection-dir-5', name: '选区方向推：dir 5 (+r)', icon: 'arrow-down-right', group: 'edit', available: hasSelection, visible: hasSelection, run: () => this.shiftSelectionNotice(5) },
+      {
+        // //replace A B：把当前选区里 A 地形改成 B。一次提交一条历史。
+        id: 'replace-terrain-in-selection',
+        name: '替换选区内的地形…（//replace A B）',
+        icon: 'refresh-cw',
+        group: 'edit',
+        available: hasSelection,
+        visible: hasSelection,
+        describe: () => {
+          const count = activeEditor()?.getCellSelection().length ?? 0
+          return count === 0
+            ? '当前没有选中格（先框选要替换的区域）'
+            : `在当前 ${count} 格选区里，把 A 地形全部换成 B`
+        },
+        run: () => this.openReplaceTerrainPrompt(),
+      },
+      {
         id: 'toggle-edit-mode',
         name: '切换绘制/选择模式（快捷键 D）',
         icon: 'pencil',
@@ -2895,6 +2976,61 @@ export default class ProjectKakiPlugin extends Plugin {
     }
     const covered = result.covered > 0 ? `（覆盖 ${result.covered} 格）` : ''
     new Notice(`已旋转 ${result.rotated} 格${covered}（Ctrl/Cmd+Z 可撤销）`, NOTICE_MAX_MS)
+  }
+
+  /** 方向推的共同出口（6 条命令只差 dir 参数）—— 纯选择操作，Notice 里不说"可撤销" */
+  private shiftSelectionNotice(dir: number): void {
+    const editor = this.layers?.getActiveEditor() ?? null
+    if (!editor) return
+    const before = editor.getCellSelection().length
+    const next = editor.shiftCellSelection(dir)
+    new Notice(before === 0 ? '当前没有选中格。' : `已向 dir=${dir} 推一格（选区内 ${before} 格 → ${next} 格；纯选择操作，不写数据）`, NOTICE_MAX_MS)
+  }
+
+  /**
+   * //replace A B 的命令入口：弹 TextPromptModal 让用户输入两格地形 ID。
+   *
+   * 输入格式：一行里两个词，空格分开 —— "森林 沙漠" / "forest water" / "custom:mine forest" 都行。
+   * 校验 A / B 必须是已知地形（内置 9 种 + 本文件自定义），不认识 → 报错且**一格都没写**。
+   */
+  private openReplaceTerrainPrompt(): void {
+    const editor = this.layers?.getActiveEditor() ?? null
+    if (!editor) {
+      new Notice('当前 Canvas 未启用地图层。', NOTICE_MAX_MS)
+      return
+    }
+    this.promptModalFactory(
+      this.app,
+      {
+        title: '替换选区内的地形',
+        description: '输入两个地形 ID，空格分开。只会替换选区内的匹配格；已有 B 地形的格不重复计数。',
+        placeholder: '例如：forest water',
+        initialValue: '',
+      },
+      (raw) => {
+        if (raw === null) return
+        const trimmed = raw.trim()
+        if (trimmed.length === 0) return
+        const parts = trimmed.split(/\s+/).filter((s) => s.length > 0)
+        if (parts.length !== 2) {
+          new Notice('需要输入两个地形 ID，空格分开（例如 "forest water"）。', NOTICE_MAX_MS)
+          return
+        }
+        const [fromId, toId] = parts!
+        const result = editor.replaceTerrainInSelection(fromId!, toId!)
+        if (result.error !== null) {
+          new Notice(result.error, NOTICE_MAX_MS)
+          return
+        }
+        if (result.replaced === 0) {
+          const alreadyTo = result.alreadyTo > 0 ? `（${result.alreadyTo} 格本来就是 ${toId}）` : ''
+          new Notice(`选区里没有 ${fromId} 地形${alreadyTo}。`, NOTICE_MAX_MS)
+          return
+        }
+        const alreadyTo = result.alreadyTo > 0 ? `（另有 ${result.alreadyTo} 格本来就是 ${toId}，未计入）` : ''
+        new Notice(`已替换 ${result.replaced} 格${alreadyTo}（Ctrl/Cmd+Z 可撤销）`, NOTICE_MAX_MS)
+      },
+    )
   }
 
   openSelectionFilterModal(): void {
