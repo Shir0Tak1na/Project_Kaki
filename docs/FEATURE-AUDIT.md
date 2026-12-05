@@ -72,7 +72,7 @@ C4 三批改完后"界面一字未变"的 6 条人工核对 · Base 视图的多
 | 地形标签 `terrainTag` + 定义弹窗里的 chip | 54 | `terrainTags` | chip 交互只有冒烟 |
 | 图例 / 图层开关与视图偏好（按地图分份） | 25, 37, 50 / 25, 27, 50, 52 | `layers` `settings` | — |
 | 地图面板（侧栏）/ 面板空态（离开 Canvas） | 22, 27, 40, 48–50, 53 / 53, 5 | `narrowColumn` `quickStart` `canvasFocus` | 面板渲染无薄层单测 |
-| **UI-02A 侧栏壳（2026-12-05）** | 50：默认编辑、三 tab 与 `aria-selected`、状态保持、摘要常驻、内容显隐与逐 tab 滚动 | `narrowColumn` | UI-02B–F 未做；右键删除实机、严格 300px CSS 宽度与 04 删除按钮底色差未闭环 |
+| **UI-02A 侧栏壳 + fix（2026-12-05）** | 50：默认编辑、三 tab 与 `aria-selected`（getAttribute 验真）、状态保持、摘要常驻、内容显隐与逐 tab 滚动；快速上手折进默认收起 details、切 tab 不留焦点给隐藏面板、tab ←/→ 导航 | `narrowColumn` | UI-02B–F 未做；右键删除实机、严格 300px CSS 宽度与 04 删除按钮底色差未闭环 |
 | 设置页 / 「快速上手」/ 折叠控件 | 40, 23, 24 | `settings` `stylePalette` `quickStart` `collapsible` | — |
 | 「地图定义」弹窗（四类增删改 + 改 ID 迁移） | 24, 34, 37, 33, 54 | `mapDefinitions` `definitionRename` `customDefinitionId` + 四类目录 | — |
 | 定义文件导入导出（含冲突逐条覆盖） | 36 | `resourceBundle` | — |

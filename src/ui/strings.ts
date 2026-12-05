@@ -160,6 +160,15 @@ export const PANEL_SECTION_TITLES = {
   secondaryActions: '次级动作',
 } as const
 
+/**
+ * 面板那份「快速上手」折进 `<details>` 后的 summary 标题（带步数）。
+ *
+ * 为什么带步数：收起时只剩这一行，用户得一眼知道"里面有几条"，不然不知道值不值得点开。
+ * 步数由实现传 `QUICK_START_PANEL.length`，不在这里写死 5 —— 文案与条目数两处各写一份
+ * 又会回到"改一处漏一处"。
+ */
+export const PANEL_QUICK_START_TITLE = (count: number): string => `快速上手（${count} 步）`
+
 /** 面板「开发工具」组标题：它不是固定串（含 `开发者模式`），所以做成函数而不是常量 */
 export function devToolsSectionTitle(): string {
   return `开发工具（仅${SETTINGS_LABELS.developerMode}）`

@@ -21,6 +21,7 @@
 import {
   MODAL_ACTIONS,
   PANEL_EMPTY_HINTS,
+  PANEL_QUICK_START_TITLE,
   PANEL_SECTION_TITLES,
   PANEL_TAB_LABELS,
   PANEL_TITLES,
@@ -692,9 +693,31 @@ export class MapPanelView extends ItemView {
       button.setAttribute('aria-controls', `fc-panel-tabpanel-${tab}`)
       button.addEventListener('click', () => this.setActiveTab(tab))
       button.addEventListener('keydown', (event) => {
-        if (event.key !== 'Enter' && event.key !== ' ') return
-        event.preventDefault()
-        this.setActiveTab(tab)
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          this.setActiveTab(tab)
+          return
+        }
+        // ← / → 切到相邻 tab（tablist 键盘惯例；Enter / Space 已在上面处理）。
+        // 重建后按钮是新元素，所以下一帧再把焦点还给新按钮。
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+          event.preventDefault()
+          const index = PANEL_TAB_ORDER.indexOf(tab)
+          const nextIndex =
+            event.key === 'ArrowRight'
+              ? (index + 1) % PANEL_TAB_ORDER.length
+              : (index - 1 + PANEL_TAB_ORDER.length) % PANEL_TAB_ORDER.length
+          const next = PANEL_TAB_ORDER[nextIndex]
+          if (next === undefined) return
+          this.setActiveTab(next)
+          const schedule =
+            typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+              ? window.requestAnimationFrame.bind(window)
+              : (cb: () => void) => globalThis.setTimeout(cb, 16)
+          schedule(() => {
+            findByDataset(this.contentEl, 'fcPanelTab', next)?.focus?.()
+          })
+        }
       })
     }
   }
@@ -714,6 +737,18 @@ export class MapPanelView extends ItemView {
   /** 点 tab 只改布局状态；编辑器、选择、工具与历史都不经过这里 */
   private setActiveTab(tab: MapPanelTab): void {
     if (this.activeTab === tab) return
+    // 切走前先把焦点从当前面板里挪开：不 blur 的话，重建会把焦点还给记住的那个输入框，
+    // 而它此刻在**将被隐藏**的 tab 里 —— 用户接着打字就看不见任何反馈（UI-02A-fix ③）。
+    const doc = this.contentEl.ownerDocument ?? globalThis.document
+    const active = doc?.activeElement as HTMLElement | null | undefined
+    if (
+      active !== null &&
+      active !== undefined &&
+      typeof this.contentEl.contains === 'function' &&
+      this.contentEl.contains(active)
+    ) {
+      active.blur?.()
+    }
     const scrollTop = this.captureScrollTop()
     if (scrollTop !== null) this.tabScrollTops.set(this.activeTab, scrollTop)
     this.tabSwitchFrom = this.activeTab
@@ -826,6 +861,18 @@ export class MapPanelView extends ItemView {
     }
   }
 
+  /** 目标元素是不是落在当前 activeTab 那个面板里（沿父链找 `data-fc-panel-tab-panel`） */
+  private isElementInActiveTab(element: HTMLElement): boolean {
+    let node: HTMLElement | null = element
+    while (node !== null) {
+      const tab = node.dataset?.fcPanelTabPanel
+      if (typeof tab === 'string' && tab.length > 0) return tab === this.activeTab
+      node = (node.parentElement ?? null) as HTMLElement | null
+    }
+    // 不在任何 tab 面板里（常驻摘要 / tab 条 / 次级动作）：总是可见，允许还焦点
+    return true
+  }
+
   /** 重建后：把焦点、文字与光标位置放回同名的新元素上（找不到就什么都不做） */
   private restoreFocusedInput(): void {
     const captured = this.focusedInput
@@ -833,6 +880,9 @@ export class MapPanelView extends ItemView {
     if (captured === null) return
     const target = findByDataset(this.contentEl, 'fcFocusKey', captured.key)
     if (target === null) return
+    // 目标输入框若在**非当前 tab** 的面板里，就不还焦点 —— 宁可丢焦点，也不要把光标
+    // 留在一块被 `hidden` 藏起来的区域里（UI-02A-fix ③）。
+    if (!this.isElementInActiveTab(target)) return
     const input = target as HTMLInputElement
     input.value = captured.value
     input.focus?.()
@@ -1115,9 +1165,15 @@ export class MapPanelView extends ItemView {
       return
     }
 
-    const block = root.createEl('div', { cls: 'fc-quickstart' })
+    // 折进默认收起的 <details>：首屏要让用户**不滚动就看见 tab 条**（UI-02A-fix ①）。
+    // 不删内容、不改文案 —— 只把整块从 div 换成 details，summary 顶替旧标题；
+    // 开合记忆与其它折叠组共用 `openGroups`（key 'quickstart'），captureOpenGroups 会读它的 .open。
+    const block = root.createEl('details', { cls: 'fc-quickstart' })
     block.dataset.fcQuickStart = 'panel'
-    block.createEl('div', { cls: 'fc-quickstart-title', text: '快速上手' })
+    // 显式赋值 open：假 DOM 里没有 open 属性时，"默认收起"断言会空转（同 collapsible.ts 的口径）
+    block.open = this.openGroups.has('quickstart')
+    block.createEl('summary', { text: PANEL_QUICK_START_TITLE(QUICK_START_PANEL.length) })
+    this.groupEls.set('quickstart', block)
     const list = block.createEl('ol', { cls: 'fc-quickstart-list' })
     for (const item of QUICK_START_PANEL) {
       const row = list.createEl('li', { cls: 'fc-quickstart-item' })

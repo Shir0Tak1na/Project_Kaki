@@ -971,6 +971,16 @@
   font-size: var(--font-ui-small);
 }
 
+/* 面板那份折进 <details>：summary 顶替旧的 .fc-quickstart-title（设置页那份仍是 div，不受这条影响）。
+   保留原生 disclosure 三角，让"可点开"一目了然；只把字号 / 字重对齐旧标题。 */
+details.fc-quickstart > summary {
+  margin-bottom: 6px;
+  color: var(--text-normal);
+  font-weight: 600;
+  font-size: var(--font-ui-small);
+  cursor: pointer;
+}
+
 .fc-quickstart-list {
   margin: 0;
   padding-left: 1.4em;

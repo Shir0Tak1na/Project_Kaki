@@ -46,6 +46,7 @@ import {
   MODAL_ACTIONS,
   NOTICES,
   PANEL_EMPTY_HINTS,
+  PANEL_QUICK_START_TITLE,
   PANEL_SECTION_TITLES,
   PANEL_TAB_LABELS,
   PANEL_TITLES,
@@ -639,6 +640,8 @@ function makeEl({
     clientWidth: rect.width,
     clientHeight: rect.height,
     doc: { activeElement: null },
+    /** 与真实 DOM 同构的 attribute 表：setAttribute 写、getAttribute 读（缺了返回 null） */
+    _attrs: new Map(),
     /** 与真实 DOM 同构的 dataset */
     dataset: {},
     /** 与真实 DOM 同构的 classList（工具栏等会用 add/remove/toggle） */
@@ -770,7 +773,12 @@ function makeEl({
     },
     getBoundingClientRect: () => ({ ...el._rect, right: el._rect.left + el._rect.width, bottom: el._rect.top + el._rect.height }),
     setAttribute(name, value) {
+      el._attrs.set(name, value)
+      // 保留属性镜像：断言已改用 getAttribute（真实契约），但历史代码可能仍靠属性读 —— 双写不影响前者
       el[name] = value
+    },
+    getAttribute(name) {
+      return el._attrs.has(name) ? el._attrs.get(name) : null
     },
     /** Obsidian 的 DOM 扩展：Base 视图与设置界面都依赖它们 */
     createEl(tagName, options = {}) {
@@ -10812,6 +10820,19 @@ console.log('\n场景 40：A3 —— 设置页瘦身、两份「快速上手」�
   const panelRestore = () =>
     collectByClass(panel.contentEl, 'fc-quickstart-restore').find((el) => el.dataset?.fcQuickStart === 'panel-hidden')
   check('面板里也有一份「快速上手」', panelBlock() !== undefined)
+  // ---- UI-02A-fix ①：面板这份折进默认收起的 <details>，首屏不再被它挤走 tab 条 ----
+  const quickSummary = () => panelBlock()?.children?.find((c) => c.tagName === 'SUMMARY')?.textContent ?? ''
+  const quickItemCount = () => collectByClass(panelBlock(), 'fc-quickstart-item').length
+  check(
+    '面板「快速上手」折成默认收起的 <details>，summary 带步数（文案走 strings.ts，不写死 5）',
+    panelBlock()?.tagName === 'DETAILS' &&
+      panelBlock()?.open === false &&
+      quickSummary() === PANEL_QUICK_START_TITLE(quickItemCount()),
+    JSON.stringify({ tag: panelBlock()?.tagName, open: panelBlock()?.open, summary: quickSummary(), count: quickItemCount() }),
+  )
+  panelBlock().open = true
+  panel.render(true)
+  check('面板「快速上手」手动展开后跨整块重建仍展开（与其它折叠组同一套 openGroups 记忆）', panelBlock()?.open === true, String(panelBlock()?.open))
   check(
     '两份引导是**两份不同的文案**（各自介绍各自的用法，不是同一份复制粘贴）',
     JSON.stringify(itemTitles(panelBlock())) !== JSON.stringify(settingsTitles),
@@ -13020,6 +13041,22 @@ console.log('\n场景 49：生物群系（§D 分类字段）与数值图层笔�
     brushValueInput()?.value === '24' && fakeDocument.activeElement === brushValueInput(),
     `${String(brushValueInput()?.value)} / focused=${fakeDocument.activeElement === brushValueInput()}`,
   )
+  // ---- ⑤c UI-02A-fix ③：切 tab 不能把焦点留在被隐藏的输入框里 ----
+  const tabOf = (name) => collectByClass(panel.contentEl, 'fc-panel-tab').find((el) => el.dataset?.fcPanelTab === name)
+  brushValueInput().focus()
+  fireEvent(tabOf('inspect'), 'click')
+  flushFrames()
+  // 用 fakeDocument.activeElement === null 判别：桩里 empty() 不会清 activeElement，
+  // 旧输入框被拆下后仍挂着（且它那份旧面板的 hidden 还是 false），所以"沿父链找 hidden"
+  // 会空转；唯一能区分"blur 真的发生了"的就是 activeElement 被清空。
+  check(
+    '切到「检查」tab 后，焦点没有落在任何被隐藏的面板里（切前已 blur，activeElement 被清空）',
+    fakeDocument.activeElement === null,
+    `focused=${fakeDocument.activeElement?.tagName ?? 'null'}`,
+  )
+  fireEvent(tabOf('edit'), 'click')
+  flushFrames()
+  check('切回「编辑」tab 不抛错，且笔刷数值框仍在', brushValueInput() !== undefined, String(brushValueInput()?.value))
   // 把状态放回 ⑥ 期望的样子（12 已确认）
   commitValue('12')
 
@@ -13596,17 +13633,69 @@ console.log('\n场景 50：侧栏「视图」与面板定稿顺序（§F.1 + UI 
   const editor = layers.getInspectorEditor()
   check(
     '侧栏默认落在「编辑」tab',
-    tabButton('edit')?.['aria-selected'] === 'true' &&
+    tabButton('edit')?.getAttribute('aria-selected') === 'true' &&
       tabPanel('edit')?.hidden === false,
-    JSON.stringify({ selected: tabButton('edit')?.['aria-selected'], hidden: tabPanel('edit')?.hidden }),
+    JSON.stringify({ selected: tabButton('edit')?.getAttribute('aria-selected'), hidden: tabPanel('edit')?.hidden }),
   )
   check(
     '三个 tab 都使用 strings.ts 的中文标签，且 aria-selected 只落在当前 tab',
     tabNames.length === 3 &&
       collectByClass(panel.contentEl, 'fc-panel-tab').map((el) => el.textContent).join('>') === Object.values(PANEL_TAB_LABELS).join('>') &&
-      tabNames.every((tab) => tabButton(tab)?.['aria-selected'] === String(tab === 'edit')),
-    JSON.stringify(tabNames.map((tab) => ({ tab, label: tabButton(tab)?.textContent, selected: tabButton(tab)?.['aria-selected'] }))),
+      tabNames.every((tab) => tabButton(tab)?.getAttribute('aria-selected') === String(tab === 'edit')),
+    JSON.stringify(tabNames.map((tab) => ({ tab, label: tabButton(tab)?.textContent, selected: tabButton(tab)?.getAttribute('aria-selected') }))),
   )
+
+  // ---- UI-02A-fix ②：ARIA 契约用 getAttribute 验（属性镜像只在假 DOM 成立，真实浏览器读不到）----
+  const navEl = collectByClass(panel.contentEl, 'fc-panel-tabs')[0]
+  check(
+    '三个 tab 容器的 role 分别是 tablist / tab / tabpanel，且 aria-controls 与 aria-labelledby 逐对指向存在的节点',
+    navEl?.getAttribute('role') === 'tablist' &&
+      tabNames.every((tab) => {
+        const btn = tabButton(tab)
+        const pnl = tabPanel(tab)
+        return (
+          btn?.getAttribute('role') === 'tab' &&
+          pnl?.getAttribute('role') === 'tabpanel' &&
+          btn?.getAttribute('aria-controls') === pnl?.id &&
+          pnl?.getAttribute('aria-labelledby') === btn?.id
+        )
+      }),
+    JSON.stringify(
+      tabNames.map((tab) => ({
+        tab,
+        nav: navEl?.getAttribute('role'),
+        btnRole: tabButton(tab)?.getAttribute('role'),
+        panelRole: tabPanel(tab)?.getAttribute('role'),
+        controls: tabButton(tab)?.getAttribute('aria-controls'),
+        labelledby: tabPanel(tab)?.getAttribute('aria-labelledby'),
+      })),
+    ),
+  )
+  check(
+    '非当前 tab 的面板既 hidden 也标 aria-hidden="true"（不只是藏起来）',
+    tabNames.every((tab) => {
+      const pnl = tabPanel(tab)
+      const active = tab === 'edit'
+      return pnl?.hidden === !active && pnl?.getAttribute('aria-hidden') === String(!active)
+    }),
+    JSON.stringify(tabNames.map((tab) => ({ tab, hidden: tabPanel(tab)?.hidden, ariaHidden: tabPanel(tab)?.getAttribute('aria-hidden') }))),
+  )
+
+  // ---- UI-02A-fix ④（可选）：tab 按钮上 ← / → 切相邻 tab 并把焦点移到新按钮 ----
+  tabButton('edit')?.focus()
+  fireEvent(tabButton('edit'), 'keydown', { key: 'ArrowRight' })
+  flushFrames()
+  check(
+    '在 tab 按钮上按 → 切到下一个 tab，焦点落在新按钮上',
+    tabButton('inspect')?.getAttribute('aria-selected') === 'true' &&
+      fakeDocument.activeElement?.dataset?.fcPanelTab === 'inspect',
+    `active=${fakeDocument.activeElement?.dataset?.fcPanelTab ?? 'null'} / selected=${tabButton('inspect')?.getAttribute('aria-selected')}`,
+  )
+  fireEvent(tabButton('inspect'), 'keydown', { key: 'ArrowLeft' })
+  flushFrames()
+  check('按 ← 切回上一个 tab', tabButton('edit')?.getAttribute('aria-selected') === 'true', String(tabButton('edit')?.getAttribute('aria-selected')))
+  fireEvent(tabButton('edit'), 'click')
+  flushFrames()
 
   // 非空选择下切 tab：选择、工具与历史都必须原样不动
   editor.setCellSelection([cellKey(0, 0)])
@@ -13664,7 +13753,7 @@ console.log('\n场景 50：侧栏「视图」与面板定稿顺序（§F.1 + UI 
         current.hidden === false &&
         collectByClass(current, expectedTabContent[tab]).length > 0 &&
         tabNames.every((other) => tabPanel(other)?.hidden === (other !== tab)) &&
-        tabNames.every((other) => tabButton(other)?.['aria-selected'] === String(other === tab)),
+        tabNames.every((other) => tabButton(other)?.getAttribute('aria-selected') === String(other === tab)),
     )
   }
   panel.contentEl.scrollTop = 120

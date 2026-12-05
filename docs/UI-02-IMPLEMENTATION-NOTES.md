@@ -165,3 +165,18 @@
   1 条目标断言变红，均已还原。01 / 04 / 06 / 08 / 09 已留存改前改后深浅色截图。
 - **未闭环**：右键删除的实机验证未执行；文件名中的 300 未用 F12 独立量成 CSS 宽度；04 的「删除」
   按钮在留存图中有灰 / 红底色差，需复拍确认，不记作视觉等价已通过。
+
+---
+
+## 9. UI-02A-fix 实收（2026-12-05）
+
+复核 UI-02A 后修的三个「外壳层」缺陷 + 一个可选增强，全部在 `MapPanel.ts` / `smoke.mjs` / `strings.ts` / `styles.css`，不碰编辑器、选择、图层或数据；版本仍 **1.4.3，不发版**。
+
+- **① 首屏可见 tab 条**：面板那份「快速上手」整块折进默认收起的 `<details>`（不删内容、不改文案）；`<summary>` 取 `PANEL_QUICK_START_TITLE(QUICK_START_PANEL.length)`；开合走 `openGroups`（key `quickstart`），与其它折叠组同一套记忆。设置页那份引导（`fcQuickStart='settings'`）与「快速上手已隐藏」恢复行没动。
+- **② ARIA 断言验真**：假 DOM 补 `getAttribute`（`_attrs` map），4 处 `aria-selected` 改读 attribute；新增 role=`tablist/tab/tabpanel` 配对存在性、非当前 panel `hidden`+`aria-hidden` 双校验。
+- **③ 切 tab 不丢焦点到隐藏面板**：`setActiveTab` 切前 blur；`restoreFocusedInput` 只还给当前 tab 面板内的目标。
+- **④（已做）**：tab 按钮 ← / → 切相邻 tab 并 focus 新按钮；Enter / Space 不变。
+
+**验证**：99 模块 / 1764.7 KiB · `tsc` 0 · 805 单测 · 63 场景 / 1778 断言（+8）。破坏性：② aria-selected 写反 ⇒ 6 红；③ 去 blur ⇒ 焦点断言红（`focused=INPUT`）；均已还原。
+
+**没做**：UI-02B–F 一律没提前做；不发版、不打 tag、不部署正式库；只部署 test-vault 做实机首屏验证（侧栏 ~500px 高不滚动即见三 tab，快速上手默认收起、点开 5 条仍在）。

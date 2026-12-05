@@ -6,8 +6,8 @@
 > **维护规则**：只记**已完成**并验证过的东西；未完成的在 `PLAN.md`；教训与踩坑在 `ENGINEERING-NOTES.md` §5。
 > 每轮收尾时**追加**一节，不要把历史改写掉（历史是用来判断"这个决定什么时候、因为什么做的"）。
 >
-> **当前基线**（2026-12-05 UI-02A 后）：构建 **99 模块 / 1760.5 KiB** · `tsc` **0 错** ·
-> 单测 **805** · 冒烟 **63 场景 / 1770 断言** · 已发布 **1.4.3**（2026-11-15）。
+> **当前基线**（2026-12-05 UI-02A-fix 后）：构建 **99 模块 / 1764.7 KiB** · `tsc` **0 错** ·
+> 单测 **805** · 冒烟 **63 场景 / 1778 断言** · 已发布 **1.4.3**（2026-11-15）。
 > 逐轮数字的对照表在本文件 §二；"哪一版装了哪一块"看 `HANDOFF.md` 的「版本流水」。
 
 ---
@@ -2037,6 +2037,30 @@ v1 老图第一次改定义要升到 v2，撤销必须把这个数字也还原�
 - 04 的「删除」按钮留存图有改前灰、改后红的底色差；本次 diff 没改该控件或其样式，
   仍需同条件复拍定位，**不记作视觉等价已通过**。
 - UI-02B/C/D/E/F（摘要拆分、视觉重排、图层分组与后续打磨）均未提前做；本轮不发版。
+
+---
+
+## 三十一、UI-02A-fix：外壳三缺陷修补（2026-12-05）
+
+> 复核 UI-02A（三 tab 外壳）时发现的三个「外壳层」问题，全部落在 `MapPanel.ts` / `smoke.mjs`，不碰编辑器、选择、图层或数据；版本仍 **1.4.3，不发版**。
+
+### 修了什么
+
+- **① 首屏被「快速上手」挤走，tab 条掉出视口**：面板那份 `fc-quickstart` 整块从 `<div>` 换成默认收起的 `<details>`，`<summary>` 文案取 `PANEL_QUICK_START_TITLE(QUICK_START_PANEL.length)`（不写死 5）。内部 class（`fc-quickstart-list/-item/-item-title/-item-hint/-action`）与 `dataset.fcRole='quickstart-hide'` 一个没改；开合记忆复用现有 `openGroups`（key `'quickstart'`），与其它折叠组同一套。「快速上手已隐藏」恢复行与设置页那份引导（`fcQuickStart='settings'`）都没动。
+- **② `aria-selected` 断言只在假 DOM 成立**：代码用 `setAttribute`，冒烟却读 `button['aria-selected']`（属性访问）—— 真实浏览器该属性是 `undefined`，只有假 DOM 把 attribute 镜像成属性。先给假元素补 `getAttribute`（attribute 存进 `_attrs` map，缺了返回 `null`），再把 4 处读改成 `getAttribute('aria-selected')`；新增 2 条：三个容器的 role 分别为 `tablist/tab/tabpanel` 且 `aria-controls`/`aria-labelledby` 逐对指向存在节点、非当前 panel 同时 `hidden===true` 且 `aria-hidden==='true'`。
+- **③ 切 tab 时焦点留在被隐藏的输入框**：`setActiveTab` 切走前若 `activeElement` 在 `contentEl` 内先 `blur()`；`restoreFocusedInput` 恢复前判断目标所在的 `.fc-panel-tab-panel` 是否是当前 `activeTab`，不是就不恢复（宁可丢焦点，也不丢到看不见的地方）。
+- **④（可选，已做）tablist 键盘惯例**：tab 按钮上 ← / → 切相邻 tab 并把焦点移到新按钮；Enter / Space 保持原样。
+
+### 验证与破坏性对照
+
+- 四道门：构建 **99 模块 / 1764.7 KiB** · `tsc` **0 错** · 单测 **805** · 冒烟 **63 场景 / 1778 断言**（较 UI-02A +8）。
+- 破坏性：② 把 `setAttribute('aria-selected', …)` 取值写反 ⇒ **6 / 1778 红**，还原；③ 去掉 `setActiveTab` 的 blur 步骤 ⇒ 目标断言变红（诊断 `focused=INPUT`），还原。
+- ③ 的断言判别口径：假 DOM 的 `empty()` 不清 `activeElement`、且旧面板的 `hidden` 仍是渲染当时的 `false`，所以「沿父链找 hidden」会空转；改用 `fakeDocument.activeElement === null` 精确判别 blur 是否发生（与既有 `=== brushValueInput()` 同一写法）。
+
+### 没做 / 未验证
+
+- 仍不进入 UI-02B–F（摘要拆分、视觉重排、图层分组与后续打磨）。
+- 不发版、不打 tag、不部署正式库；只部署 test-vault 做实机首屏验证。
 
 ---
 
