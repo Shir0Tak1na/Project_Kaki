@@ -22,6 +22,7 @@ import {
   MODAL_ACTIONS,
   PANEL_EMPTY_HINTS,
   PANEL_SECTION_TITLES,
+  PANEL_TAB_LABELS,
   PANEL_TITLES,
   devToolsSectionTitle,
   unknownTypeLabel,
@@ -66,6 +67,9 @@ import {
 } from './toolSections.ts'
 
 export const MAP_PANEL_VIEW_TYPE = 'fictional-cartographer-panel'
+
+type MapPanelTab = keyof typeof PANEL_TAB_LABELS
+const PANEL_TAB_ORDER: readonly MapPanelTab[] = ['edit', 'inspect', 'layers']
 
 export type PanelActionGroup = 'panel' | 'map' | 'edit' | 'def' | 'file' | 'dev'
 
@@ -434,6 +438,12 @@ export class MapPanelView extends ItemView {
   private readonly deps: MapPanelDeps
   /** 上次渲染时的状态签名：相同就跳过重绘（这是"卡"的主要对策） */
   private lastSignature: string | null = null
+  /** 当前 tab 只影响面板布局，不写设置、不进地图文件 */
+  private activeTab: MapPanelTab = 'edit'
+  /** 每个 tab 各自的滚动位置；普通重绘仍共用 captureScrollTop / restoreScrollTop */
+  private readonly tabScrollTops = new Map<MapPanelTab, number>()
+  /** 点 tab 后、下一次重建前的旧 tab：这次重建不能再把旧 DOM 的滚动位置记到新 tab 上 */
+  private tabSwitchFrom: MapPanelTab | null = null
   /** 上一次渲染出来的折叠组（role → 元素）：重建前用它把"哪些是展开的"读回来 */
   private readonly groupEls = new Map<string, HTMLDetailsElement>()
   /**
@@ -615,6 +625,7 @@ export class MapPanelView extends ItemView {
       }`,
       `overlays:${overlaySignature}`,
       `tools:${toolSignature}`,
+      `tab:${this.activeTab}`,
       // 引导的可见性也要进签名：否则点了「不再显示」之后签名没变，面板会**跳过重绘**，
       // 清单看起来"点了没反应"（同 §5.9 那条"签名漏了状态就会静默不更新"）。
       quickStartVisible ? 'qs:1' : 'qs:0',
@@ -631,32 +642,130 @@ export class MapPanelView extends ItemView {
     this.focusedInput = this.captureFocusedInput()
     // 还有滚动位置：`empty()` 会把 scrollTop 钳回 0 = 点一下控件就被弹回顶部（用户实测）
     const scrollTop = this.captureScrollTop()
+    const switchingTab = this.tabSwitchFrom !== null
+    if (!switchingTab && scrollTop !== null) this.tabScrollTops.set(this.activeTab, scrollTop)
     this.groupEls.clear()
     root.empty()
     root.addClass('fc-panel-root')
 
+    this.renderPanelHeader(root, summary, quickStartVisible)
+    this.renderTabNavigation(root)
+
+    // 三个容器都保留原控件；非当前 tab 只隐藏，既不复制控件，也不改变既有 dataset 抓取语义
+    const editPanel = this.renderTabPanel(root, 'edit')
+    this.renderEditTab(editPanel, rows, toolControls)
+    const inspectPanel = this.renderTabPanel(root, 'inspect')
+    this.renderInspectTab(inspectPanel, selection, batch, readings, objectBatch)
+    const layersPanel = this.renderTabPanel(root, 'layers')
+    this.renderLayersTab(layersPanel, rows, visibility)
+    this.renderSecondaryActions(root, rows)
+
+    this.restoreFocusedInput()
+    this.restoreScrollTop(switchingTab ? (this.tabScrollTops.get(this.activeTab) ?? 0) : scrollTop)
+    this.tabSwitchFrom = null
+    this.rendered = true
+  }
+
+  /** 常驻头部：状态摘要与快速上手不随 tab 切换消失 */
+  private renderPanelHeader(root: HTMLElement, summary: string, quickStartVisible: boolean): void {
+    this.renderPersistentSummary(root, summary)
+    this.renderQuickStart(root, quickStartVisible)
+  }
+
+  /** 顶部状态摘要（选择摘要的拆分属于 UI-02B，本阶段不提前做） */
+  private renderPersistentSummary(root: HTMLElement, summary: string): void {
     const summaryEl = root.createEl('div', { cls: 'fc-panel-summary' })
     summaryEl.createEl('div', { cls: 'fc-panel-summary-body', text: summary })
+  }
 
-    this.renderQuickStart(root, quickStartVisible)
-
-    /**
-     * 从上到下的定稿顺序（施工文件 §2.4 · 用户 m01803 逐字）：
-     *
-     * ① **数据显示面板**（常驻、置顶、整块高度不上下缩动）
-     * ② **编辑**（工具 / 笔刷 / 选择方式 + 「编辑」动作组；筛选归编辑）
-     * ③ **视图**（底图 / 地物两小组折进一节；数值图层的「画法」跟着它那一层走）
-     * ④ 地图层 / 地图定义 / 文件与导出 / 开发工具（动作组，走 `GROUP_ORDER`）
-     */
-    this.renderSelection(root, selection, batch, readings, objectBatch)
-    this.renderEditSection(root, rows, toolControls)
-    this.renderViewSection(root, visibility)
-    for (const { group, title } of GROUP_ORDER) {
-      this.renderActionGroup(root, rows, group, title)
+  /** 三个 tab 共用同一组中文标签；原生 button 保证 Tab / Enter / Space 可达 */
+  private renderTabNavigation(root: HTMLElement): void {
+    const navigation = root.createEl('div', { cls: 'fc-panel-tabs' })
+    navigation.setAttribute('role', 'tablist')
+    for (const tab of PANEL_TAB_ORDER) {
+      const button = navigation.createEl('button', { cls: 'fc-panel-tab', text: PANEL_TAB_LABELS[tab] })
+      button.type = 'button'
+      button.id = `fc-panel-tab-${tab}`
+      button.dataset.fcPanelTab = tab
+      button.setAttribute('role', 'tab')
+      button.setAttribute('aria-selected', String(this.activeTab === tab))
+      button.setAttribute('aria-controls', `fc-panel-tabpanel-${tab}`)
+      button.addEventListener('click', () => this.setActiveTab(tab))
+      button.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.preventDefault()
+        this.setActiveTab(tab)
+      })
     }
-    this.restoreFocusedInput()
-    this.restoreScrollTop(scrollTop)
-    this.rendered = true
+  }
+
+  /** tab 内容容器：只换可见性，三个容器里的控件实现一字不改 */
+  private renderTabPanel(root: HTMLElement, tab: MapPanelTab): HTMLElement {
+    const panel = root.createEl('div', { cls: 'fc-panel-tab-panel' })
+    panel.id = `fc-panel-tabpanel-${tab}`
+    panel.dataset.fcPanelTabPanel = tab
+    panel.setAttribute('role', 'tabpanel')
+    panel.setAttribute('aria-labelledby', `fc-panel-tab-${tab}`)
+    panel.hidden = this.activeTab !== tab
+    panel.setAttribute('aria-hidden', String(this.activeTab !== tab))
+    return panel
+  }
+
+  /** 点 tab 只改布局状态；编辑器、选择、工具与历史都不经过这里 */
+  private setActiveTab(tab: MapPanelTab): void {
+    if (this.activeTab === tab) return
+    const scrollTop = this.captureScrollTop()
+    if (scrollTop !== null) this.tabScrollTops.set(this.activeTab, scrollTop)
+    this.tabSwitchFrom = this.activeTab
+    this.activeTab = tab
+    this.requestRender()
+  }
+
+  private renderEditTab(
+    root: HTMLElement,
+    rows: ReadonlyArray<{ action: PluginAction; available: boolean; description: string }>,
+    toolControls: ToolControlsHost,
+  ): void {
+    this.renderEditSection(root, rows, toolControls)
+  }
+
+  private renderInspectTab(
+    root: HTMLElement,
+    selection: SelectionInfo | null,
+    batch: BatchEditInfo | null,
+    readings: ReadonlyArray<{ label: string; value: string }> | null,
+    objectBatch: ObjectBatchInfo | null,
+  ): void {
+    this.renderSelection(root, selection, batch, readings, objectBatch)
+  }
+
+  private renderLayersTab(
+    root: HTMLElement,
+    rows: ReadonlyArray<{ action: PluginAction; available: boolean; description: string }>,
+    visibility: LayerVisibility,
+  ): void {
+    this.renderViewSection(root, visibility)
+    this.renderActionGroup(root, rows, 'map', PANEL_SECTION_TITLES.mapLayers)
+  }
+
+  /** 地图定义 / 文件与导出 / 开发工具：默认收起，开合仍走既有 openGroups 记忆 */
+  private renderSecondaryActions(
+    root: HTMLElement,
+    rows: ReadonlyArray<{ action: PluginAction; available: boolean; description: string }>,
+  ): void {
+    const group = createCollapsibleGroup(root, {
+      title: PANEL_SECTION_TITLES.secondaryActions,
+      role: 'panel-secondary',
+      open: this.openGroups.has('panel-secondary'),
+      cls: 'fc-panel-group fc-panel-secondary',
+      titleCls: 'fc-panel-group-title',
+    })
+    group.dataset.fcPanelSecondary = 'secondary'
+    this.groupEls.set('panel-secondary', group)
+    for (const { group: actionGroup, title } of GROUP_ORDER) {
+      if (actionGroup === 'map') continue
+      this.renderActionGroup(group, rows, actionGroup, title)
+    }
   }
 
   /**
@@ -1216,8 +1325,8 @@ export class MapPanelView extends ItemView {
    *   加一层仍然只加一行；
    * - **顺序 = 表里的行序**，所以九个开关的先后与登记表完全一致（有断言钉着）。
    *
-   * 默认**展开**：图层开关是高频使用的功能（用户第 6 条"建议只留在侧栏里"），
-   * 进来就该先看见"现在显示着什么"；想省地方可以整节收起来（开合状态跨重建保留，§5.64）。
+   * UI-02A 起位于「图层」tab，默认**收起**：自动展开只留给编辑 tab 的三节；
+   * 用户手动开合仍跨重建保留（§5.64）。
    */
   private renderViewSection(root: HTMLElement, visibility: LayerVisibility): void {
     const group = this.createSection(root, {
@@ -1225,7 +1334,7 @@ export class MapPanelView extends ItemView {
       role: 'panel-view',
       cls: 'fc-panel-view',
       dataKey: 'fcView',
-      defaultOpen: true,
+      defaultOpen: false,
     })
     /**
      * 没有当前画布（用户在看别的文档 / 一张画布都没开）⇒ 这一节整块置灰。

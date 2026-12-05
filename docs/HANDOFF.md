@@ -7,7 +7,7 @@
 
 # Project Kaki：Agent 交接说明
 
-更新时间：2026-12-03
+更新时间：2026-12-05
 
 这份文档给下一位开发 agent 使用。项目名是 **Project Kaki**（译名 Project 垣，只在第一次出现时标注即可），
 插件 ID 已改为 `project-kaki`（`scripts/deploy.mjs` 会自动迁移旧目录的旧 ID 设置与启用项）。
@@ -25,11 +25,11 @@
 - 正式库：`D:\TOS\万千旅路｜Thousands of Sands`，未经用户明确要求不要部署。
 - 代码仓库：`https://github.com/Shir0Tak1na/Project_Kaki`（Apache-2.0，`origin` / `main`）
 - 单元测试：805 个通过
-- 冒烟测试：63 个场景、1765 条断言全部通过
+- 冒烟测试：63 个场景、1770 条断言全部通过
 - 类型检查必须为 0 错（`node node_modules/typescript/bin/tsc --noEmit`）
 - `git`：工作区**干净**；**已发版到 `1.4.3`**（tag `1.4.3`，Release 由 tag 推送触发）。
   这一版装了图层混合模式 / 群系新增删除 / Base 分批 / 群系改 ID / 导出保真。
-- **最近一次部署**：导出保真之后跑过 `node scripts/deploy.mjs`（test-vault）
+- **最近一次部署**：UI-02A 四道门全绿后跑过 `node scripts/deploy.mjs`（test-vault）
 - **开工前先读**：`docs/FEATURE-AUDIT.md`（已知问题总表 + 功能域覆盖 + **只能实机验的清单**）
 
 ## 版本流水（哪一版装了哪一块）
@@ -52,7 +52,13 @@
 
 ## 最近几轮（倒序：最新在最上）
 
-- **最新一轮（T5：撤销历史面板 + 多边形选择，2026-12-03）**：`History` 增加只读 `entries()` / `cursor()` /
+- **最新一轮（UI-02A：侧栏外壳与三 tab，2026-12-05）**：常驻状态头部 + 编辑（默认）/ 检查 / 图层；
+  `activeTab` 进签名，中文标签只在 `strings.ts`，三个面板保留原控件且非当前仅隐藏；地图定义 / 文件与导出 /
+  开发收进默认收起的「次级动作」，各 tab 记自己的 scrollTop。只搬位置，不改命令、快捷键、控件回调或历史粒度。
+  构建 99 模块 / 1760.5 KiB · 单测 805 · 冒烟 63 场景 / 1770 断言；两处指定破坏各 1 红且已还原。
+  已部署 test-vault；01 / 04 / 06 / 08 / 09 改前改后深浅色截图已留存。**未发版**。
+  右键删除实机未执行，严格 300px CSS 宽度未量，04 删除按钮灰 / 红底色差待复拍。流水 `DEVLOG.md` §三十。
+- **上一轮（T5：撤销历史面板 + 多边形选择，2026-12-03）**：`History` 增加只读 `entries()` / `cursor()` /
   `getLimit()` / `jumpTo()`（内部连续 undo/redo，**不改既有撤销语义**）；新 `src/ui/historyPanel.ts`
   面板（照 `ReportModal`），命令 `open-history-panel`。`SelectionMode` 增加 `'polygon'`，
   几何纯函数 `cellsInPolygon`（格心 + 只收已有格，复用 `hitTestPolygon`）；`MapInteraction` 走

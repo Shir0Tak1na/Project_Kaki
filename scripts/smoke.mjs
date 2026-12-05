@@ -47,6 +47,7 @@ import {
   NOTICES,
   PANEL_EMPTY_HINTS,
   PANEL_SECTION_TITLES,
+  PANEL_TAB_LABELS,
   PANEL_TITLES,
   RAMP_AXIS_LABELS,
   SELECTION_MODE_LABELS,
@@ -13385,8 +13386,8 @@ console.log('\n场景 50：侧栏「视图」与面板定稿顺序（§F.1 + UI 
     String(viewGroup()?.tagName),
   )
   check(
-    '它默认展开（图层开关是高频使用的功能，进来先看见"现在显示着什么"）',
-    viewGroup()?.open === true,
+    '「图层」tab 的视图组默认收起（自动展开只留给编辑 tab；用户手动开合仍会记住）',
+    viewGroup()?.open === false,
     String(viewGroup()?.open),
   )
   check(
@@ -13552,30 +13553,140 @@ console.log('\n场景 50：侧栏「视图」与面板定稿顺序（§F.1 + UI 
     collectByClass(selectionPanel(), 'fc-selection-body').length === 1,
   )
 
-  // ---- ⑥ 从上到下的定稿顺序（§2.4）：数据显示 → 工具 / 笔刷 / 选择方式 / 编辑 → 视图 → 动作组 ----
-  const topLevelOrder = () => {
+  // ---- ⑥ UI-02A：内容按 tab 分组；次级动作默认收起 ----
+  const tabNames = Object.keys(PANEL_TAB_LABELS)
+  const tabButton = (tab) => collectByClass(panel.contentEl, 'fc-panel-tab').find((el) => el.dataset?.fcPanelTab === tab)
+  const tabPanel = (tab) => collectByClass(panel.contentEl, 'fc-panel-tab-panel').find((el) => el.dataset?.fcPanelTabPanel === tab)
+  const secondaryGroup = () => collectByClass(panel.contentEl, 'fc-panel-secondary')[0]
+  const sectionOrder = (root) => {
     const out = []
-    for (const child of panel.contentEl.children ?? []) {
+    for (const child of root?.children ?? []) {
       const cls = child.className ?? ''
-      // ⚠️ 先判 `fc-panel-selection-mode`：`fc-panel-selection` 是它的子串，
-      // 顺序反过来会把"选择方式"那一节误认成"数据显示"（这条断言自己踩过一次）
+      // ⚠️ 先判 `fc-panel-selection-mode`：`fc-panel-selection` 是它的子串（§5.66）
       if (cls.includes('fc-panel-selection-mode')) out.push(PANEL_SECTION_TITLES.selectionMode)
       else if (cls.includes('fc-panel-selection')) out.push(PANEL_SECTION_TITLES.data)
       else if (cls.includes('fc-panel-tools')) out.push(PANEL_SECTION_TITLES.tools)
       else if (cls.includes('fc-panel-brush')) out.push(PANEL_SECTION_TITLES.brush)
       else if (cls.includes('fc-panel-view')) out.push(PANEL_SECTION_TITLES.view)
-      else if (cls.includes('fc-panel-group')) {
+      else if (cls.split(/\s+/).includes('fc-panel-group')) {
         const title = collectByClass(child, 'fc-panel-group-title')[0]?.textContent ?? ''
         if (title.length > 0) out.push(title)
       }
     }
     return out
   }
+  const groupedOrder = () => ({
+    edit: sectionOrder(tabPanel('edit')),
+    inspect: sectionOrder(tabPanel('inspect')),
+    layers: sectionOrder(tabPanel('layers')),
+    secondary: sectionOrder(secondaryGroup()),
+  })
+  const expectedGroupedOrder = {
+    edit: [PANEL_SECTION_TITLES.tools, PANEL_SECTION_TITLES.brush, PANEL_SECTION_TITLES.selectionMode, PANEL_SECTION_TITLES.edit],
+    inspect: [PANEL_SECTION_TITLES.data],
+    layers: [PANEL_SECTION_TITLES.view, PANEL_SECTION_TITLES.mapLayers],
+    secondary: [PANEL_SECTION_TITLES.definitions, PANEL_SECTION_TITLES.fileExport],
+  }
   check(
-    '面板从上到下就是定稿顺序：数据显示 → 工具 → 笔刷 → 选择方式 → 编辑 → 视图 → 地图层 → 地图定义 → 文件与导出',
-    topLevelOrder().join('>') === [PANEL_SECTION_TITLES.data, PANEL_SECTION_TITLES.tools, PANEL_SECTION_TITLES.brush, PANEL_SECTION_TITLES.selectionMode, PANEL_SECTION_TITLES.edit, PANEL_SECTION_TITLES.view, PANEL_SECTION_TITLES.mapLayers, PANEL_SECTION_TITLES.definitions, PANEL_SECTION_TITLES.fileExport].join('>'),
-    topLevelOrder().join('>'),
+    '面板内容按编辑 / 检查 / 图层 tab 分组，地图定义与文件导出收进默认收起的次级动作',
+    JSON.stringify(groupedOrder()) === JSON.stringify(expectedGroupedOrder) && secondaryGroup()?.open === false,
+    JSON.stringify({ ...groupedOrder(), secondaryOpen: secondaryGroup()?.open }),
   )
+
+  const editor = layers.getInspectorEditor()
+  check(
+    '侧栏默认落在「编辑」tab',
+    tabButton('edit')?.['aria-selected'] === 'true' &&
+      tabPanel('edit')?.hidden === false,
+    JSON.stringify({ selected: tabButton('edit')?.['aria-selected'], hidden: tabPanel('edit')?.hidden }),
+  )
+  check(
+    '三个 tab 都使用 strings.ts 的中文标签，且 aria-selected 只落在当前 tab',
+    tabNames.length === 3 &&
+      collectByClass(panel.contentEl, 'fc-panel-tab').map((el) => el.textContent).join('>') === Object.values(PANEL_TAB_LABELS).join('>') &&
+      tabNames.every((tab) => tabButton(tab)?.['aria-selected'] === String(tab === 'edit')),
+    JSON.stringify(tabNames.map((tab) => ({ tab, label: tabButton(tab)?.textContent, selected: tabButton(tab)?.['aria-selected'] }))),
+  )
+
+  // 非空选择下切 tab：选择、工具与历史都必须原样不动
+  editor.setCellSelection([cellKey(0, 0)])
+  flushFrames()
+  const tabStateSnapshot = () => {
+    const status = editor.getStatus()
+    return JSON.stringify({
+      cells: editor.getCellSelection(),
+      object: editor.getSelection(),
+      mode: status.mode,
+      tool: status.tool,
+      brushField: status.brushField,
+      brushRadius: status.brushRadius,
+      selectionMode: status.selectionMode,
+      undo: status.undo,
+      redo: status.redo,
+    })
+  }
+  const beforeTabSwitch = tabStateSnapshot()
+  fireEvent(tabButton('inspect'), 'click')
+  flushFrames()
+  check(
+    '切 tab 不改选择、工具或撤销 / 重做历史',
+    tabStateSnapshot() === beforeTabSwitch,
+    `${beforeTabSwitch} → ${tabStateSnapshot()}`,
+  )
+
+  const summaryBeforeTabs = collectByClass(panel.contentEl, 'fc-panel-summary-body')[0]?.textContent ?? ''
+  const summaryAcrossTabs = []
+  for (const tab of ['inspect', 'layers', 'edit']) {
+    fireEvent(tabButton(tab), 'click')
+    flushFrames()
+    const summary = collectByClass(panel.contentEl, 'fc-panel-summary')[0]
+    summaryAcrossTabs.push(
+      summary !== undefined &&
+        summary.parentNode === panel.contentEl &&
+        collectByClass(summary, 'fc-panel-summary-body')[0]?.textContent === summaryBeforeTabs,
+    )
+  }
+  check(
+    '顶部状态摘要跨三个 tab 常驻，内容一字不变',
+    summaryAcrossTabs.length === 3 && summaryAcrossTabs.every(Boolean),
+    JSON.stringify(summaryAcrossTabs),
+  )
+
+  const expectedTabContent = { edit: 'fc-panel-tools', inspect: 'fc-panel-selection', layers: 'fc-panel-view' }
+  const tabVisibility = []
+  const scrollRestores = []
+  const activateTab = (tab) => {
+    fireEvent(tabButton(tab), 'click')
+    flushFrames()
+    const current = tabPanel(tab)
+    tabVisibility.push(
+      current !== undefined &&
+        current.hidden === false &&
+        collectByClass(current, expectedTabContent[tab]).length > 0 &&
+        tabNames.every((other) => tabPanel(other)?.hidden === (other !== tab)) &&
+        tabNames.every((other) => tabButton(other)?.['aria-selected'] === String(other === tab)),
+    )
+  }
+  panel.contentEl.scrollTop = 120
+  activateTab('inspect')
+  panel.contentEl.scrollTop = 240
+  activateTab('layers')
+  panel.contentEl.scrollTop = 360
+  activateTab('edit')
+  scrollRestores.push(panel.contentEl.scrollTop === 120)
+  activateTab('inspect')
+  scrollRestores.push(panel.contentEl.scrollTop === 240)
+  activateTab('layers')
+  scrollRestores.push(panel.contentEl.scrollTop === 360)
+  check(
+    '点 tab 后当前内容可见、其余隐藏，并恢复各 tab 自己的滚动位置',
+    tabVisibility.length === 5 && tabVisibility.every(Boolean) && scrollRestores.join(',') === 'true,true,true',
+    JSON.stringify({ tabVisibility, scrollRestores, scrollTop: panel.contentEl.scrollTop }),
+  )
+  fireEvent(tabButton('edit'), 'click')
+  flushFrames()
+  editor.setCellSelection([])
+  flushFrames()
 
   // ---- ⑦ 筛选归「编辑」组，不再挂在地图层下面（用户 m01803 第 3 条）----
   const groupTitled = (title) =>
@@ -13601,7 +13712,6 @@ console.log('\n场景 50：侧栏「视图」与面板定稿顺序（§F.1 + UI 
   )
 
   // ---- ⑧ 单选一格：先给读数、再给编辑（§2.6 形态 3）----
-  const editor = layers.getInspectorEditor()
   editor.setCellSelection([cellKey(0, 0)])
   // 卡片那边同时悬停在同一格上：它现在只显示**悬停读数**（已确定的选择归侧栏），
   // 下面那条"同源"断言就是拿侧栏的读数与卡片的悬停读数逐字比

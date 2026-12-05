@@ -1342,6 +1342,30 @@
   word-break: break-all;
 }
 
+/* UI-02A 只加外壳：三个 tab 与内容显隐；既有控件样式原样保留 */
+.fc-panel-tabs {
+  display: flex;
+  gap: var(--size-2-2);
+  margin: var(--size-4-2) 0;
+}
+
+.fc-panel-tab {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  color: var(--text-muted);
+  box-shadow: none;
+}
+
+.fc-panel-tab[aria-selected='true'] {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.fc-panel-tab-panel[hidden] {
+  display: none;
+}
+
 .fc-panel-group {
   display: flex;
   flex-direction: column;

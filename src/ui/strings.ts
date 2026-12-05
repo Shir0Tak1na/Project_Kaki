@@ -141,6 +141,12 @@ export const DIALOG_LABELS = {
  * 顺序的单一来源仍是渲染代码；这里收的是"标题文字"本身 —— 断言里那一串
  * `数据显示>工具>…` 要能跟着这里一起改。
  */
+export const PANEL_TAB_LABELS = {
+  edit: '编辑',
+  inspect: '检查',
+  layers: '图层',
+} as const
+
 export const PANEL_SECTION_TITLES = {
   data: '数据显示',
   tools: '工具',
@@ -151,6 +157,7 @@ export const PANEL_SECTION_TITLES = {
   mapLayers: '地图层',
   definitions: DEFINITION_MODAL_LABELS.title,
   fileExport: '文件与导出',
+  secondaryActions: '次级动作',
 } as const
 
 /** 面板「开发工具」组标题：它不是固定串（含 `开发者模式`），所以做成函数而不是常量 */
