@@ -48,6 +48,7 @@ import {
   PANEL_EMPTY_HINTS,
   PANEL_QUICK_START_TITLE,
   PANEL_SECTION_TITLES,
+  PANEL_SUMMARY,
   PANEL_TAB_LABELS,
   PANEL_TITLES,
   RAMP_AXIS_LABELS,
@@ -13882,6 +13883,95 @@ console.log('\n场景 50：侧栏「视图」与面板定稿顺序（§F.1 + UI 
     batchSummary(),
   )
   check('多格时不再显示单格那三行读数（形态之间不混着来）', collectByClass(selectionPanel(), 'fc-selection-reading').length === 0)
+
+  // ---- ⑪ UI-02B：顶部常驻摘要（只读，在 tab 条上方）----
+  const sumEl = () => collectByClass(panel.contentEl, 'fc-panel-selection-summary')[0]
+  const sumText = () => sumEl()?.textContent ?? ''
+  // 假 DOM 没有 querySelectorAll，递归数可编辑控件（INPUT / SELECT / TEXTAREA）
+  const sumEditableCount = () => {
+    let n = 0
+    const walk = (node) => {
+      const tag = (node.tagName ?? '').toUpperCase()
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') n += 1
+      for (const child of node.children ?? []) walk(child)
+    }
+    if (sumEl()) walk(sumEl())
+    return n
+  }
+  const sumBeforeTabs = () => {
+    const s = sumEl()
+    const t = collectByClass(panel.contentEl, 'fc-panel-tabs')[0]
+    if (!s || !t) return false
+    const sibs = s.parentElement ? Array.from(s.parentElement.children) : []
+    return sibs.indexOf(s) !== -1 && sibs.indexOf(t) > sibs.indexOf(s)
+  }
+  const tabBtn = (tab) => collectByClass(panel.contentEl, 'fc-panel-tab').find((b) => b.dataset?.fcPanelTab === tab)
+
+  // 无选择
+  editor.setCellSelection([])
+  editor.setObjectSelection([])
+  flushFrames()
+  check('无选择：常驻摘要显示 calm 空态文案', sumText() === PANEL_SUMMARY.empty, sumText())
+  check('无选择：摘要里没有可编辑控件', sumEditableCount() === 0, String(sumEditableCount()))
+  check('摘要位于 tab 条之前（同一父节点子序）', sumBeforeTabs() === true, String(sumBeforeTabs()))
+
+  // 单格
+  editor.setCellSelection([cellKey(0, 0)])
+  flushFrames()
+  check('单格：摘要含坐标与地形（格 0_0 · 地形 …）', /格 0_0.*地形/.test(sumText()), sumText())
+  check('单格：摘要含群系读数（沙漠）', sumText().includes('沙漠'), sumText())
+  check('单格：摘要里仍无输入框', sumEditableCount() === 0, String(sumEditableCount()))
+
+  // 多格
+  editor.setCellSelection([cellKey(0, 0), cellKey(1, 0), cellKey(2, 0)])
+  flushFrames()
+  check('多格：摘要含「已选 3 格」', sumText().includes(SELECTION_TEXT.multiTitle(3)), sumText())
+  check('多格：摘要含坐标范围', sumText().includes(PANEL_SUMMARY.rangeLabel), sumText())
+  check('多格：摘要里仍无输入框', sumEditableCount() === 0, String(sumEditableCount()))
+
+  // 单对象
+  document_.markers.push({ id: 'mk-sum', label: '摘要标记', p: [40, 40], icon: 'town' })
+  editor.setObjectSelection([{ kind: 'marker', id: 'mk-sum' }])
+  flushFrames()
+  check('单对象：摘要含类型「标记」与名称「摘要标记」', sumText().includes('标记') && sumText().includes('摘要标记'), sumText())
+  check('单对象：摘要里仍无输入框', sumEditableCount() === 0, String(sumEditableCount()))
+
+  // 多对象同类
+  document_.markers.push({ id: 'mk-sum2', label: '摘要标记二', p: [50, 50], icon: 'town', link: 'X.md' })
+  editor.setObjectSelection([
+    { kind: 'marker', id: 'mk-sum' },
+    { kind: 'marker', id: 'mk-sum2' },
+  ])
+  flushFrames()
+  check('多对象同类：摘要含「已选 2 个标记」', sumText().includes(PANEL_TITLES.objectBatch(2, '标记')), sumText())
+  check('多对象同类：摘要报告共同字段一致性（类型 / 链接）', /类型|链接/.test(sumText()), sumText())
+  check('多对象：摘要里仍无输入框', sumEditableCount() === 0, String(sumEditableCount()))
+
+  // 切 tab 后摘要仍在、文本不变（选择未变）
+  const sumBeforeText = sumText()
+  if (tabBtn('inspect') !== undefined) fireEvent(tabBtn('inspect'), 'click')
+  flushFrames()
+  check('切到「检查」tab 后常驻摘要仍在', sumEl() !== undefined, String(sumEl() !== undefined))
+  check('切 tab 不改变摘要文本（选择未变）', sumText() === sumBeforeText, sumText())
+  if (tabBtn('edit') !== undefined) fireEvent(tabBtn('edit'), 'click')
+  flushFrames()
+
+  // 随选择变化（防"摘要只在首次渲染时对"）：0,0 沙漠 → 取消 → 1,0 水域且无群系
+  editor.setObjectSelection([])
+  editor.setCellSelection([cellKey(0, 0)])
+  flushFrames()
+  const a = sumText()
+  editor.setCellSelection([])
+  flushFrames()
+  editor.setCellSelection([cellKey(1, 0)])
+  flushFrames()
+  const b = sumText()
+  check('摘要随选择变化：0,0 与 1,0 文本不同', a !== b && b.includes('水域'), `${a} ||| ${b}`)
+
+  // 还原：清空选择，不影响后续场景
+  editor.setCellSelection([])
+  editor.setObjectSelection([])
+  flushFrames()
 
   console.log('  （场景 50 结束）')
   plugin.onunload()

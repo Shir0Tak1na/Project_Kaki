@@ -25,7 +25,7 @@
 - 正式库：`D:\TOS\万千旅路｜Thousands of Sands`，未经用户明确要求不要部署。
 - 代码仓库：`https://github.com/Shir0Tak1na/Project_Kaki`（Apache-2.0，`origin` / `main`）
 - 单元测试：805 个通过
-- 冒烟测试：63 个场景、1778 条断言全部通过
+- 冒烟测试：63 个场景、1795 条断言全部通过
 - 类型检查必须为 0 错（`node node_modules/typescript/bin/tsc --noEmit`）
 - `git`：工作区**干净**；**已发版到 `1.4.3`**（tag `1.4.3`，Release 由 tag 推送触发）。
   这一版装了图层混合模式 / 群系新增删除 / Base 分批 / 群系改 ID / 导出保真。

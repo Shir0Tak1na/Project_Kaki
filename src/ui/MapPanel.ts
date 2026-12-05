@@ -23,8 +23,10 @@ import {
   PANEL_EMPTY_HINTS,
   PANEL_QUICK_START_TITLE,
   PANEL_SECTION_TITLES,
+  PANEL_SUMMARY,
   PANEL_TAB_LABELS,
   PANEL_TITLES,
+  SELECTION_TEXT,
   devToolsSectionTitle,
   unknownTypeLabel,
 } from './strings.ts'
@@ -649,7 +651,7 @@ export class MapPanelView extends ItemView {
     root.empty()
     root.addClass('fc-panel-root')
 
-    this.renderPanelHeader(root, summary, quickStartVisible)
+    this.renderPanelHeader(root, summary, quickStartVisible, selection, batch, readings, objectBatch)
     this.renderTabNavigation(root)
 
     // 三个容器都保留原控件；非当前 tab 只隐藏，既不复制控件，也不改变既有 dataset 抓取语义
@@ -667,16 +669,88 @@ export class MapPanelView extends ItemView {
     this.rendered = true
   }
 
-  /** 常驻头部：状态摘要与快速上手不随 tab 切换消失 */
-  private renderPanelHeader(root: HTMLElement, summary: string, quickStartVisible: boolean): void {
+  /** 常驻头部：地图摘要 + 选择摘要 + 快速上手，都不随 tab 切换消失（画在 tab 条上方） */
+  private renderPanelHeader(
+    root: HTMLElement,
+    summary: string,
+    quickStartVisible: boolean,
+    selection: SelectionInfo | null,
+    batch: BatchEditInfo | null,
+    readings: ReadonlyArray<{ label: string; value: string }> | null,
+    objectBatch: ObjectBatchInfo | null,
+  ): void {
     this.renderPersistentSummary(root, summary)
+    this.renderSelectionSummary(root, selection, batch, readings, objectBatch)
     this.renderQuickStart(root, quickStartVisible)
   }
 
-  /** 顶部状态摘要（选择摘要的拆分属于 UI-02B，本阶段不提前做） */
+  /** 顶部地图绑定摘要（只读一行）；选择摘要的拆分见 `renderSelectionSummary` */
   private renderPersistentSummary(root: HTMLElement, summary: string): void {
     const summaryEl = root.createEl('div', { cls: 'fc-panel-summary' })
     summaryEl.createEl('div', { cls: 'fc-panel-summary-body', text: summary })
+  }
+
+  /**
+   * UI-02B 常驻选择摘要（只读，在 tab 条上方）—— 回答「我现在在看什么」。
+   * 五种状态：无选择 / 单格 / 单对象 / 多格 / 多对象同类。**不渲染任何可编辑控件**，
+   * 「清空选择」按钮只留在检查器里（`renderSelection`），这里不重复造。
+   *
+   * 依赖的数据**全部**已在 `render()` 的 signature 里：
+   *   - 单格   → `selectionSignature` + `readings:`
+   *   - 单对象 → `selectionSignature`
+   *   - 多格   → `batchSignature`（count / summary / details 里的「坐标范围」）
+   *   - 多对象 → `objects:`（count / typeValue / link）
+   * 把上面任一片段从签名里摘掉，摘要就会**静默不刷新**（面板不重绘，文本停在旧值）。
+   */
+  private renderSelectionSummary(
+    root: HTMLElement,
+    selection: SelectionInfo | null,
+    batch: BatchEditInfo | null,
+    readings: ReadonlyArray<{ label: string; value: string }> | null,
+    objectBatch: ObjectBatchInfo | null,
+  ): void {
+    const block = root.createDiv({ cls: 'fc-panel-selection-summary' })
+    block.dataset.fcSelectionSummary = 'panel'
+
+    // 无选择
+    if (selection === null && batch === null && objectBatch === null) {
+      block.createDiv({ text: PANEL_SUMMARY.empty })
+      return
+    }
+    // 多格：格数 + 坐标范围 + 地形种类分布，全部来自 BatchEditInfo 现成字段，不自己再算
+    if (batch !== null) {
+      const range = batch.details.find((row) => row.label === SELECTION_TEXT.rangeLabel)
+      const parts: string[] = [SELECTION_TEXT.multiTitle(batch.count)]
+      if (range !== undefined) parts.push(`${PANEL_SUMMARY.rangeLabel} ${range.value}`)
+      parts.push(batch.summary)
+      block.createDiv({ text: parts.join(PANEL_SUMMARY.separator) })
+      return
+    }
+    // 多对象同类：已选 N 个<类型> + 共同字段是否一致（typeValue / link 为 null 即各不相同）
+    if (objectBatch !== null) {
+      block.createDiv({ text: PANEL_TITLES.objectBatch(objectBatch.count, objectBatch.kindLabel) })
+      if (objectBatch.typeField !== null) {
+        block.createDiv({ text: objectBatch.typeValue === null ? PANEL_SUMMARY.typeMixed : PANEL_SUMMARY.typeConsistent })
+      }
+      if (objectBatch.canLink) {
+        block.createDiv({ text: objectBatch.link === null ? PANEL_SUMMARY.linkMixed : PANEL_SUMMARY.linkConsistent })
+      }
+      return
+    }
+    // 单对象：类型 + 名称（标记 / 文字 / 路径 / 区域）
+    if (selection !== null && selection.kind !== 'cell') {
+      block.createDiv({ text: PANEL_SUMMARY.object(selection.kindLabel, selection.name) })
+      return
+    }
+    // 单格：坐标 + 地形（selection.detail）+ 温度 / 深度 / 群系（readings，未填写「未填」，不猜）
+    if (selection !== null) {
+      block.createDiv({ text: selection.detail })
+      if (readings !== null) {
+        for (const row of readings) {
+          block.createDiv({ text: `${row.label} ${row.value}` })
+        }
+      }
+    }
   }
 
   /** 三个 tab 共用同一组中文标签；原生 button 保证 Tab / Enter / Space 可达 */

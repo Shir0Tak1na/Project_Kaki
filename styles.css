@@ -1352,6 +1352,22 @@ details.fc-quickstart > summary {
   word-break: break-all;
 }
 
+/* UI-02B：顶部常驻选择摘要（只读）。与地图摘要同一张卡片风格；
+   min-height 与检查器的 .fc-selection-body 取齐（84px），
+   保证「选中 / 取消选中」时 tab 条不上下跳动 —— 空态那一行也占住整块高度。 */
+.fc-panel-selection-summary {
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.5;
+  min-height: 84px;
+  box-sizing: border-box;
+}
+
 /* UI-02A 只加外壳：三个 tab 与内容显隐；既有控件样式原样保留 */
 .fc-panel-tabs {
   display: flex;

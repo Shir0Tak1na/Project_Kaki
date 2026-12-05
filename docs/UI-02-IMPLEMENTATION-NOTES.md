@@ -180,3 +180,13 @@
 **验证**：99 模块 / 1764.7 KiB · `tsc` 0 · 805 单测 · 63 场景 / 1778 断言（+8）。破坏性：② aria-selected 写反 ⇒ 6 红；③ 去 blur ⇒ 焦点断言红（`focused=INPUT`）；均已还原。
 
 **没做**：UI-02B–F 一律没提前做；不发版、不打 tag、不部署正式库；只部署 test-vault 做实机首屏验证（侧栏 ~500px 高不滚动即见三 tab，快速上手默认收起、点开 5 条仍在）。
+
+---
+
+## 10. UI-02B 实收（2026-12-05）
+
+把选择信息的"摘要"从检查器里拆出来，常驻在 tab 条**上方**（只读、固定高度），检查器原样留在「检查」tab。纯结构拆分，不改视觉、不改字段、不动编辑器与历史；版本仍 **1.4.3，不发版**。
+
+- **已做**：`renderSelectionSummary(root, selection, batch, readings, objectBatch)` 画在 `renderPersistentSummary` 与 `renderQuickStart` 之间；五状态（无选择 / 单格 / 单对象 / 多格 / 多对象同类）；文案全在 `strings.ts` 的 `PANEL_SUMMARY` 一组；摘要内零可编辑控件；「清空选择」按钮只保留检查器一处。`styles.css` 给 `.fc-panel-selection-summary` 加 `min-height: 84px` 防 tab 条跳动。摘要依赖的四段（`selectionSignature` / `batchSignature` / `readings:` / `objects:`）本就在 `render()` 签名里，未新增，仅补注释。
+- **没做**：`renderSelection` 检查器字段 / 分组 / 文案 / 回调一字未改（同一份事实在摘要与检查器都出现是故意的——摘要答"在看什么"，检查器答"怎么改"）；不进入 UI-02C（按钮墙、方向推紧凑化）；300px 窄栏换行与深色观感待实机复核。
+- **验证**：99 模块 / 1768.9 KiB · `tsc` 0 · 805 单测 · 63 场景 / 1795 断言（+17）。破坏性：① 多格 count 写死 0 ⇒「已选 3 格」红；② 头部传 null 选择 ⇒「随选择变化」红（连带 9 红）；均已还原。

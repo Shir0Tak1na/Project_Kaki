@@ -199,6 +199,23 @@ export const PANEL_TITLES = {
   typeMixed: '（各不相同 · 选一个就能统一）',
 } as const
 
+/**
+ * UI-02B：侧栏顶部常驻摘要（只读，画在 tab 条上方）—— 回答「我现在在看什么」。
+ * 只放**静态片段**：坐标 / 地形 / 温度 / 深度 / 群系 / 格数分布等数值，一律原样引用
+ * 现有 getter 返回的字符串（`selection.detail` / `readings` / `batch.summary` 等），
+ * 组件里不许重新格式化或换算单位。
+ */
+export const PANEL_SUMMARY = {
+  empty: '未选中任何东西 · 在地图上点一格或框选一片',
+  object: (kindLabel: string, name: string): string => (name.length > 0 ? `${kindLabel}：${name}` : kindLabel),
+  separator: ' · ',
+  rangeLabel: '坐标范围',
+  typeConsistent: '类型一致',
+  typeMixed: '类型各不相同',
+  linkConsistent: '链接一致',
+  linkMixed: '链接各不相同',
+} as const
+
 /** 选择信息卡 / 侧栏读数共用的几种写法（冒烟与 `tests/selectionCard.test.ts` 逐字比较 → 判据 ①） */
 export const SELECTION_TEXT = {
   unfilled: '未填',

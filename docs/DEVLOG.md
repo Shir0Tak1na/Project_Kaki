@@ -6,8 +6,8 @@
 > **维护规则**：只记**已完成**并验证过的东西；未完成的在 `PLAN.md`；教训与踩坑在 `ENGINEERING-NOTES.md` §5。
 > 每轮收尾时**追加**一节，不要把历史改写掉（历史是用来判断"这个决定什么时候、因为什么做的"）。
 >
-> **当前基线**（2026-12-05 UI-02A-fix 后）：构建 **99 模块 / 1764.7 KiB** · `tsc` **0 错** ·
-> 单测 **805** · 冒烟 **63 场景 / 1778 断言** · 已发布 **1.4.3**（2026-11-15）。
+> **当前基线**（2026-12-05 UI-02B 后）：构建 **99 模块 / 1768.9 KiB** · `tsc` **0 错** ·
+> 单测 **805** · 冒烟 **63 场景 / 1795 断言** · 已发布 **1.4.3**（2026-11-15）。
 > 逐轮数字的对照表在本文件 §二；"哪一版装了哪一块"看 `HANDOFF.md` 的「版本流水」。
 
 ---
@@ -2061,6 +2061,39 @@ v1 老图第一次改定义要升到 v2，撤销必须把这个数字也还原�
 
 - 仍不进入 UI-02B–F（摘要拆分、视觉重排、图层分组与后续打磨）。
 - 不发版、不打 tag、不部署正式库；只部署 test-vault 做实机首屏验证。
+
+---
+
+## 三十二、UI-02B：常驻摘要与检查器拆分（2026-12-05）
+
+> 三 tab 外壳（UI-02A）之后，「常驻摘要」只有一行地图绑定状态，选中内容的事实全在「检查」tab —— 用户在「编辑」tab 干活看不出自己选了几格。本阶段把选择信息的"摘要"那半拆到 tab 条**上方**的只读常驻区，检查器原样留在「检查」tab。**纯结构拆分**：不改配色、不改控件样式、不改检查器字段、不动编辑器与历史；版本仍 **1.4.3，不发版**。
+
+### 做了什么
+
+- **新增 `renderSelectionSummary(root, selection, batch, readings, objectBatch)`**：紧跟 `renderPersistentSummary` 之后、`renderQuickStart` 之前，画在 tab 条**上方**（同一父节点子序在 `fc-panel-tab-list` 之前），容器 `div.fc-panel-selection-summary`，`dataset.fcSelectionSummary='panel'`。五种状态——无选择（calm 空态文案）/ 单格（`selection.detail` 坐标+地形 + readings 逐行，未填写「未填」、不猜）/ 单对象（类型+名称）/ 多格（`已选 N 格` + 坐标范围 + `batch.summary` 地形分布，全部取 `BatchEditInfo` 现成字段，不自己再算）/ 多对象同类（`已选 N 个<类型>` + 类型/链接共同字段一致性）。
+- **检查器一字未动**：`renderSelection` 整段仍在「检查」tab 由 `renderInspectTab` 调用，字段 / 分组 / 文案 / 回调 / `fc-selection-body` 的 min-height 语义全部保留；「清空选择」按钮只保留检查器里那一处，摘要里不造第二个。
+- **文案进 `strings.ts`**：新增 `PANEL_SUMMARY` 一组（`empty` / `object` / `separator` / `rangeLabel` / `typeConsistent` / `typeMixed` / `linkConsistent` / `linkMixed`），组件里无写死中文。
+- **摘要高度稳定**：`styles.css` 给 `.fc-panel-selection-summary` 加 `min-height: 84px`（与 `.fc-selection-body` 同一量级）+ `box-sizing: border-box`，选中 / 取消选中时 tab 条不上下跳动。
+- **签名**：摘要依赖的 `selectionSignature` / `batchSignature` / `readings:` / `objects:` 四个片段本就都在 `render()` 的 signature 里，**未新增**；在方法注释里写清"漏了会静默不刷新"。
+- **冒烟 +17 断言**（都在场景 50 内，无新场景）：五状态各一条关键事实 + 摘要内 `INPUT` / `SELECT` / `TEXTAREA` 计数为 0 + 摘要位于 tab 条之前且切 tab 后仍在 + 摘要随选择变化（0,0 → 取消 → 1,0 文本不同）。
+
+### 验证与破坏性对照
+
+- 四道门：构建 **99 模块 / 1768.9 KiB** · `tsc` **0 错** · 单测 **805** · 冒烟 **63 场景 / 1795 断言**（较 UI-02A-fix +17）。
+- 破坏性（均已还原）：
+
+  | 破坏点 | 变红 |
+  |---|---|
+  | ① `renderSelectionSummary` 把 `batch.count` 写死成 0 | 「多格：摘要含『已选 3 格』」→ 实显「已选 0 格 …」，该条红 |
+  | ② `renderPanelHeader` 传 null 选择（模拟摘要依赖被摘掉、不随选择刷新） | 「摘要随选择变化：0,0 与 1,0 文本不同」→ 两段都停在空态，该条红（连带内容态共 9 红） |
+
+- 注：直接把 `selectionSignature` 从签名数组里摘掉，会让更早的场景（标记检查器编辑链接）在 `roleEl('link').value` 处崩掉、跑不到目标断言；故 ② 改用"传 null 选择到头部"复现同样的"摘要不随选择刷新"失效模式，检查器仍走新鲜数据、不崩。
+
+### 没做 / 未验证
+
+- 不进入 UI-02C（按钮墙、方向推紧凑化）—— 下一阶段。
+- 摘要在 300px 窄栏下的换行、深色观感尚未实机细抠；`min-height` 在 5 种状态下的余量是否都够，待实机截图复核。
+- 不发版、不打 tag、不部署正式库；只部署 test-vault 做实机验证。
 
 ---
 
